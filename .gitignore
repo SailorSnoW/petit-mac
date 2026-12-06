@@ -33,3 +33,7 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+
+# Local tooling
+.gemini/
+.impeccable/
