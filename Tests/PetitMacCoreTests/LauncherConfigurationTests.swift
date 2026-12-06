@@ -7,6 +7,7 @@ func defaultConfigurationTargetsHoYoPlayWithMSync() {
     let config = LauncherConfiguration.defaultConfiguration
 
     #expect(config.wrapperName == "PetitPlanet.app")
+    #expect(config.bundleName == "PetitPlanet")
     #expect(config.launcherExecutablePath == "/Program Files/HoYoPlay/launcher.exe")
     #expect(config.enableMSync)
     #expect(!config.enableMetalHUD)
@@ -16,7 +17,7 @@ func defaultConfigurationTargetsHoYoPlayWithMSync() {
 func pinnedUpstreamArtifactsUseHTTPSAndValidSHA256() {
     let config = LauncherConfiguration.defaultConfiguration
 
-    for artifact in [config.templateArtifact, config.engineArtifact] {
+    for artifact in [config.templateArtifact, config.engineArtifact, config.winetricksArtifact] {
         #expect(artifact.url.scheme == "https")
         #expect(artifact.expectedByteCount > 0)
         #expect(artifact.sha256.count == 64)
@@ -24,5 +25,5 @@ func pinnedUpstreamArtifactsUseHTTPSAndValidSHA256() {
     }
 
     #expect(config.hoyoPlayInstallerURL.scheme == "https")
-    #expect(config.winetricksScriptURL.scheme == "https")
+    #expect(config.hoyoPlayPortalURL.scheme == "https")
 }

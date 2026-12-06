@@ -30,14 +30,16 @@ public struct LauncherConfiguration: Sendable, Equatable {
     public let enableMSync: Bool
     public let templateArtifact: UpstreamArtifact
     public let engineArtifact: UpstreamArtifact
-    public let winetricksScriptURL: URL
+    public let winetricksArtifact: UpstreamArtifact
     public let hoyoPlayInstallerURL: URL
     public let hoyoPlayPortalURL: URL
 
-    public static let defaultWinetricksURL = URL(
-        string:
-            "https://raw.githubusercontent.com/Sikarugir-App/winetricks/refs/heads/sikarugir/src/winetricks"
-    )!
+    public var bundleName: String {
+        if wrapperName.lowercased().hasSuffix(".app") {
+            return String(wrapperName.dropLast(4))
+        }
+        return wrapperName
+    }
 
     public static let defaultHoYoPlayInstallerURL = URL(
         string:
@@ -66,6 +68,17 @@ public struct LauncherConfiguration: Sendable, Equatable {
         sha256: "67e29fb3d74f363af39c69ba11f9b13a79812c5db07cf4748672658e4a200a0e"
     )
 
+    public static let pinnedWinetricks = UpstreamArtifact(
+        name: "winetricks-bbdf2b7d",
+        version: "bbdf2b7d",
+        url: URL(
+            string:
+                "https://raw.githubusercontent.com/Sikarugir-App/winetricks/bbdf2b7d227d4b0f30b01a1e4668f35612a4cd45/src/winetricks"
+        )!,
+        expectedByteCount: 812_091,
+        sha256: "24d4ce89419fa883c466bf34a6ffd6229cd0cc862fca6a98182bc6ca550611a5"
+    )
+
     public static let defaultConfiguration = LauncherConfiguration(
         wrapperName: "PetitPlanet.app",
         bundleIdentifier: "dev.petitmac.PetitPlanet",
@@ -74,7 +87,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
         enableMSync: true,
         templateArtifact: pinnedTemplate,
         engineArtifact: pinnedEngine,
-        winetricksScriptURL: defaultWinetricksURL,
+        winetricksArtifact: pinnedWinetricks,
         hoyoPlayInstallerURL: defaultHoYoPlayInstallerURL,
         hoyoPlayPortalURL: URL(string: "https://hoyoplay.hoyoverse.com")!
     )
@@ -87,7 +100,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
         enableMSync: Bool,
         templateArtifact: UpstreamArtifact = LauncherConfiguration.pinnedTemplate,
         engineArtifact: UpstreamArtifact = LauncherConfiguration.pinnedEngine,
-        winetricksScriptURL: URL = LauncherConfiguration.defaultWinetricksURL,
+        winetricksArtifact: UpstreamArtifact = LauncherConfiguration.pinnedWinetricks,
         hoyoPlayInstallerURL: URL = LauncherConfiguration.defaultHoYoPlayInstallerURL,
         hoyoPlayPortalURL: URL = URL(string: "https://hoyoplay.hoyoverse.com")!
     ) {
@@ -98,7 +111,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
         self.enableMSync = enableMSync
         self.templateArtifact = templateArtifact
         self.engineArtifact = engineArtifact
-        self.winetricksScriptURL = winetricksScriptURL
+        self.winetricksArtifact = winetricksArtifact
         self.hoyoPlayInstallerURL = hoyoPlayInstallerURL
         self.hoyoPlayPortalURL = hoyoPlayPortalURL
     }

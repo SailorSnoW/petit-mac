@@ -13,30 +13,26 @@ func wrapperInspectorDetectsReadyWrapperAndLatestInstaller() throws {
     defer { try? fileManager.removeItem(at: tempHome) }
 
     let wrapperURL = LauncherConfiguration.managedWrapperURL(homeDirectory: tempHome)
-    let sharedSupport =
-        wrapperURL
-        .appendingPathComponent("Contents/SharedSupport", isDirectory: true)
-    let wineDir = sharedSupport.appendingPathComponent("wine", isDirectory: true)
-    let system32 = sharedSupport.appendingPathComponent(
-        "prefix/drive_c/windows/system32",
-        isDirectory: true
-    )
-    let hoyoPlay = sharedSupport.appendingPathComponent(
-        "prefix/drive_c/Program Files/HoYoPlay",
-        isDirectory: true
-    )
+    let paths = WrapperPaths(wrapperURL: wrapperURL)
     let downloads = tempHome.appendingPathComponent("Downloads", isDirectory: true)
+    let hoyoPlayDir = paths.driveCURL.appendingPathComponent(
+        "Program Files/HoYoPlay",
+        isDirectory: true
+    )
 
-    for dir in [wineDir, system32, hoyoPlay, downloads] {
+    for dir in [
+        paths.wineURL,
+        paths.vcRuntimeDLLURL.deletingLastPathComponent(),
+        hoyoPlayDir,
+        downloads,
+    ] {
         try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
-    try Data("wine sikarugir 11.0 (revision 1)\n".utf8).write(
-        to: wineDir.appendingPathComponent("version")
-    )
-    try Data("reg".utf8).write(to: sharedSupport.appendingPathComponent("prefix/system.reg"))
-    try Data("dll".utf8).write(to: system32.appendingPathComponent("vcruntime140.dll"))
-    try Data("exe".utf8).write(to: hoyoPlay.appendingPathComponent("launcher.exe"))
+    try Data("wine sikarugir 11.0 (revision 1)\n".utf8).write(to: paths.wineVersionURL)
+    try Data("reg".utf8).write(to: paths.systemRegistryURL)
+    try Data("dll".utf8).write(to: paths.vcRuntimeDLLURL)
+    try Data("exe".utf8).write(to: hoyoPlayDir.appendingPathComponent("launcher.exe"))
 
     let installerURL = downloads.appendingPathComponent("PetitPlanet_install_ua_1234.exe")
     try Data("mz".utf8).write(to: installerURL)
@@ -49,9 +45,43 @@ func wrapperInspectorDetectsReadyWrapperAndLatestInstaller() throws {
     #expect(inspection.hasPrefix)
     #expect(inspection.hasVCRuntime)
     #expect(inspection.hasHoYoPlay)
+    #expect(inspection.detectedLauncherPath == "/Program Files/HoYoPlay/launcher.exe")
     #expect(inspection.isReadyToLaunch)
     #expect(
         inspector.detectInstallerInDownloads()?.resolvingSymlinksInPath()
             == installerURL.resolvingSymlinksInPath()
     )
+}
+
+@Test
+func wrapperInspectorDetectsCustomHoYoPlayInstallLocation() throws {
+    let tempHome = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "petitmac-custom-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    let fileManager = FileManager.default
+    try fileManager.createDirectory(at: tempHome, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempHome) }
+
+    let wrapperURL = LauncherConfiguration.managedWrapperURL(homeDirectory: tempHome)
+    let paths = WrapperPaths(wrapperURL: wrapperURL)
+    let customHoYoPlayDir = paths.driveCURL.appendingPathComponent(
+        "HoYoPlayCustom",
+        isDirectory: true
+    )
+
+    for dir in [paths.wineURL, paths.prefixURL, customHoYoPlayDir] {
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    try Data("11.0_1".utf8).write(to: paths.wineVersionURL)
+    try Data("reg".utf8).write(to: paths.systemRegistryURL)
+    try Data("MZ".utf8).write(to: customHoYoPlayDir.appendingPathComponent("launcher.exe"))
+
+    let inspector = WrapperInspector(homeDirectory: tempHome)
+    let inspection = inspector.inspectManagedWrapper()
+
+    #expect(inspection.hasHoYoPlay)
+    #expect(inspection.detectedLauncherPath == "/HoYoPlayCustom/launcher.exe")
+    #expect(inspection.isReadyToLaunch)
 }

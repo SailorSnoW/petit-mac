@@ -10,6 +10,20 @@ enum LauncherMode: Equatable {
     case running
 }
 
+enum LauncherStatusTone: Equatable {
+    case active
+    case progress
+    case ready
+    case warning
+    case error
+    case neutral
+}
+
+struct LauncherStatusPresentation: Equatable {
+    let label: String
+    let tone: LauncherStatusTone
+}
+
 extension SetupStepID {
     var friendlyTitle: String {
         switch self {
@@ -71,12 +85,17 @@ final class LauncherViewModel {
     var enableMetalHUD = false
     var enableMSync = true
 
-    private let inspector = WrapperInspector()
-    private let orchestrator = SetupOrchestrator()
+    private let inspector: any WrapperInspecting
+    private let orchestrator: SetupOrchestrator
     private var activeTask: Task<Void, Never>?
     private var gameTask: Task<Void, Never>?
 
-    init() {
+    init(
+        inspector: any WrapperInspecting = WrapperInspector(),
+        orchestrator: SetupOrchestrator = SetupOrchestrator()
+    ) {
+        self.inspector = inspector
+        self.orchestrator = orchestrator
         self.systemStatus = inspector.inspectSystem()
         self.wrapperInspection = inspector.inspectManagedWrapper()
         self.steps = SetupStepID.allCases.map { SetupStepState(id: $0) }
@@ -96,6 +115,28 @@ final class LauncherViewModel {
             return .setup
         }
         return .welcome
+    }
+
+    var statusPresentation: LauncherStatusPresentation {
+        if isGameRunning {
+            return LauncherStatusPresentation(label: "Playing", tone: .active)
+        }
+        if isUpdatingEngine {
+            return LauncherStatusPresentation(label: "Updating", tone: .progress)
+        }
+        if isWorking {
+            return LauncherStatusPresentation(label: "Setting Up", tone: .progress)
+        }
+        if isReadyToPlay {
+            return LauncherStatusPresentation(label: "Ready", tone: .ready)
+        }
+        if !systemStatus.isMacOSSupported {
+            return LauncherStatusPresentation(label: "Unsupported", tone: .error)
+        }
+        if needsRosettaInstall {
+            return LauncherStatusPresentation(label: "Needs Rosetta", tone: .warning)
+        }
+        return LauncherStatusPresentation(label: "Setup", tone: .neutral)
     }
 
     var hasStartedSetup: Bool {
@@ -182,15 +223,7 @@ final class LauncherViewModel {
     }
 
     var shortWineVersionLabel: String {
-        guard let raw = wrapperInspection.wineVersion else { return "Wine 11" }
-        let numbers = raw.matches(of: /\d+/).map { String($0.output) }
-        if numbers.count >= 2 {
-            return "Wine \(numbers[0]).\(numbers[1])"
-        }
-        if let first = numbers.first {
-            return "Wine \(first)"
-        }
-        return raw
+        WineVersionParser.shortLabel(for: wrapperInspection.wineVersion)
     }
 
     var abbreviatedWrapperPath: String {
@@ -233,31 +266,6 @@ final class LauncherViewModel {
         return "Ready to Set Up"
     }
 
-    var subheadlineStatus: String {
-        if isGameRunning {
-            return runtimeSummaryText
-        }
-        if isUpdatingEngine, let text = updateStatusText {
-            return text
-        }
-        if let active = activeStep {
-            switch active.status {
-            case .inProgress(_, let detail),
-                .waitingForUser(let detail),
-                .completed(let detail):
-                return detail
-            case .failed(let message):
-                return message
-            case .pending:
-                return active.id.friendlySubtitle
-            }
-        }
-        if isReadyToPlay {
-            return runtimeSummaryText
-        }
-        return "Guided Wine 11 + DXMT setup"
-    }
-
     var menuBarSymbolName: String {
         if isGameRunning {
             return "play.circle.fill"
@@ -282,19 +290,30 @@ final class LauncherViewModel {
         detectedInstallerURL = inspector.detectInstallerInDownloads()
     }
 
+    func reportError(_ message: String) {
+        errorBanner = message
+        appendLog(.error, message)
+    }
+
+    func prepareForTermination() {
+        activeTask?.cancel()
+        activeTask = nil
+    }
+
     func resetManagedInstallation() {
         guard !isBusy && !isGameRunning else { return }
-        let managedURL = LauncherConfiguration.managedWrapperURL()
-        let cacheURL = LauncherConfiguration.cacheDirectoryURL()
-        try? FileManager.default.removeItem(at: managedURL)
-        try? FileManager.default.removeItem(at: cacheURL)
-        wrapperInspection = inspector.inspectManagedWrapper()
-        detectedInstallerURL = inspector.detectInstallerInDownloads()
-        errorBanner = nil
-        showWelcomeStepsDisclosure = false
-        syncSettingsFromInspection()
-        syncStepsFromInspection()
-        appendLog(.info, "PetitMac installation and cache reset.")
+        do {
+            try orchestrator.resetManagedInstallation(at: wrapperInspection.wrapperURL)
+            wrapperInspection = inspector.inspectManagedWrapper()
+            detectedInstallerURL = inspector.detectInstallerInDownloads()
+            errorBanner = nil
+            showWelcomeStepsDisclosure = false
+            syncSettingsFromInspection()
+            syncStepsFromInspection()
+            appendLog(.info, "Petit Mac installation and cache reset.")
+        } catch {
+            reportError(error.localizedDescription)
+        }
     }
 
     func installPinnedEngineUpgrade() {
@@ -330,27 +349,25 @@ final class LauncherViewModel {
             } catch is CancellationError {
                 isUpdatingEngine = false
                 updateStatusText = nil
-                appendLog(.warning, "Update cancelled.")
+                appendLog(.warning, "Engine update cancelled.")
+            } catch let error as DownloadError where error.isCancelled {
+                isUpdatingEngine = false
+                updateStatusText = nil
+                appendLog(.warning, "Engine update cancelled.")
             } catch {
                 isUpdatingEngine = false
                 updateStatusText = nil
-                errorBanner = error.localizedDescription
-                appendLog(.error, error.localizedDescription)
+                reportError(error.localizedDescription)
             }
         }
     }
 
-    func startAutomatedSetup(forceRebuild: Bool = false) {
-        guard !isBusy else { return }
+    func startAutomatedSetup() {
+        guard !isBusy && !isGameRunning else { return }
         errorBanner = nil
         isWorking = true
 
         let targetURL = LauncherConfiguration.managedWrapperURL()
-
-        if forceRebuild {
-            steps = SetupStepID.allCases.map { SetupStepState(id: $0) }
-        }
-
         let callbacks = makeCallbacks()
         let orchestrator = self.orchestrator
 
@@ -358,7 +375,7 @@ final class LauncherViewModel {
             do {
                 let result = try await orchestrator.prepareWrapper(
                     at: targetURL,
-                    forceRebuild: forceRebuild,
+                    forceRebuild: false,
                     callbacks: callbacks
                 )
                 wrapperInspection = result
@@ -381,15 +398,14 @@ final class LauncherViewModel {
                 isWorking = false
                 refreshState()
             } catch {
-                errorBanner = error.localizedDescription
-                appendLog(.error, error.localizedDescription)
+                reportError(error.localizedDescription)
                 isWorking = false
             }
         }
     }
 
     func installRosetta() {
-        guard !isBusy else { return }
+        guard !isBusy && !isGameRunning else { return }
         errorBanner = nil
         isWorking = true
         updateStep(
@@ -404,17 +420,27 @@ final class LauncherViewModel {
                 try await orchestrator.installRosetta(onLog: onLog)
                 isWorking = false
                 refreshState()
+            } catch is CancellationError {
+                appendLog(.warning, "Rosetta 2 installation cancelled.")
+                isWorking = false
+                refreshState()
             } catch {
-                errorBanner = error.localizedDescription
                 updateStep(.systemCheck, status: .failed(message: error.localizedDescription))
-                appendLog(.error, error.localizedDescription)
+                reportError(error.localizedDescription)
                 isWorking = false
             }
         }
     }
 
     func runHoYoPlayInstaller(installerURL: URL) {
-        guard !isBusy else { return }
+        guard !isBusy && !isGameRunning else { return }
+        guard installerURL.pathExtension.lowercased() == "exe",
+            ExecutableValidator.isValidWindowsExecutable(at: installerURL)
+        else {
+            reportError("Please provide a valid Windows HoYoPlay installer (.exe).")
+            return
+        }
+
         errorBanner = nil
         isWorking = true
 
@@ -437,8 +463,7 @@ final class LauncherViewModel {
                 isWorking = false
                 refreshState()
             } catch {
-                errorBanner = error.localizedDescription
-                appendLog(.error, error.localizedDescription)
+                reportError(error.localizedDescription)
                 isWorking = false
             }
         }
@@ -457,20 +482,27 @@ final class LauncherViewModel {
             do {
                 try await orchestrator.launchGame(at: targetURL, onLog: onLog)
                 isGameRunning = false
+                gameTask = nil
                 appendLog(.info, "Session exited cleanly.")
+            } catch is CancellationError {
+                isGameRunning = false
+                gameTask = nil
+                appendLog(.info, "Game session stopped.")
             } catch {
                 isGameRunning = false
-                errorBanner = error.localizedDescription
-                appendLog(.error, error.localizedDescription)
+                gameTask = nil
+                reportError(error.localizedDescription)
             }
         }
     }
 
     func stopGame() {
+        guard isGameRunning else { return }
         let targetURL = wrapperInspection.wrapperURL
         let orchestrator = self.orchestrator
         let onLog = makeLogHandler()
         gameTask?.cancel()
+        gameTask = nil
         Task {
             await orchestrator.stopGame(at: targetURL, onLog: onLog)
             isGameRunning = false
@@ -483,6 +515,7 @@ final class LauncherViewModel {
     }
 
     func updateMetalHUD(_ enabled: Bool) {
+        guard !isBusy && !isGameRunning else { return }
         enableMetalHUD = enabled
         persistCurrentSettings(
             logMessage: enabled
@@ -492,6 +525,7 @@ final class LauncherViewModel {
     }
 
     func updateMSync(_ enabled: Bool) {
+        guard !isBusy && !isGameRunning else { return }
         enableMSync = enabled
         persistCurrentSettings(
             logMessage: enabled ? "MSync enabled." : "MSync disabled."
@@ -517,43 +551,26 @@ final class LauncherViewModel {
     }
 
     func copyLogsToPasteboard() {
-        let formatter = Self.logTimestampFormatter
         let content = logs.map {
-            "\(formatter.string(from: $0.timestamp)) [\($0.level.rawValue.uppercased())] \($0.message)"
+            "\($0.formattedTimestamp) [\($0.level.rawValue.uppercased())] \($0.message)"
         }
         .joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(content, forType: .string)
     }
 
-    func bringMainWindowToFront() {
-        NSApp.activate(ignoringOtherApps: true)
-        if let mainWindow = NSApp.windows.first(where: { $0.canBecomeMain }) {
-            mainWindow.makeKeyAndOrderFront(nil)
-        }
-    }
-
-    private static let logTimestampFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        return formatter
-    }()
-
     private func persistCurrentSettings(logMessage: String) {
         guard wrapperInspection.exists else { return }
         do {
-            var settings =
-                try WrapperPlistManager.readSettings(wrapperURL: wrapperInspection.wrapperURL)
-            settings.enableMetalHUD = enableMetalHUD
-            settings.enableMSync = enableMSync
-            settings.enableD3DMetal = false
-            settings.enableDXVK = false
-            try WrapperPlistManager.applySettings(settings, to: wrapperInspection.wrapperURL)
-            wrapperInspection = inspector.inspectWrapper(at: wrapperInspection.wrapperURL)
+            wrapperInspection = try orchestrator.updateWrapperSettings(
+                at: wrapperInspection.wrapperURL,
+                enableMetalHUD: enableMetalHUD,
+                enableMSync: enableMSync
+            )
             appendLog(.info, logMessage)
         } catch {
-            errorBanner = error.localizedDescription
-            appendLog(.error, error.localizedDescription)
+            syncSettingsFromInspection()
+            reportError(error.localizedDescription)
         }
     }
 
@@ -572,7 +589,6 @@ final class LauncherViewModel {
                     self?.updateStep(stepID, status: status)
                 }
             },
-            onDownloadProgress: { _, _ in },
             onLog: makeLogHandler()
         )
     }

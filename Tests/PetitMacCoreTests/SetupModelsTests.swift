@@ -43,3 +43,47 @@ func wrapperInspectionDetectsPinnedEngineUpgradeLocally() {
     #expect(inspection.needsPinnedEngineUpgrade(pinnedVersion: "11.0_2"))
     #expect(inspection.needsPinnedEngineUpgrade(pinnedVersion: "11.1"))
 }
+
+@Test
+func wineVersionParserIgnoresWSPrefix() {
+    #expect(WineVersionParser.versionNumbers(in: "WS12WineSikarugir11.0_1") == [11, 0, 1])
+    #expect(WineVersionParser.shortLabel(for: "WS12WineSikarugir11.0_1") == "Wine 11.0")
+    #expect(WineVersionParser.shortLabel(for: "wine sikarugir 11.0 (revision 1)") == "Wine 11.0")
+
+    let wsPrefixedInspection = WrapperInspection(
+        wrapperURL: URL(fileURLWithPath: "/tmp/PetitPlanet.app"),
+        exists: true,
+        wineVersion: "WS12WineSikarugir11.0_1",
+        hasPrefix: true,
+        hasVCRuntime: true,
+        hasHoYoPlay: true,
+        settings: nil
+    )
+    #expect(!wsPrefixedInspection.needsPinnedEngineUpgrade(pinnedVersion: "11.0_1"))
+    #expect(wsPrefixedInspection.needsPinnedEngineUpgrade(pinnedVersion: "11.0_2"))
+}
+
+@Test
+func executableValidatorChecksMZMagicHeader() throws {
+    let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "petitmac-exe-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let validExe = tempDir.appendingPathComponent("valid.exe")
+    try Data([0x4D, 0x5A, 0x90, 0x00]).write(to: validExe)
+    #expect(ExecutableValidator.isValidWindowsExecutable(at: validExe))
+
+    let invalidFile = tempDir.appendingPathComponent("invalid.exe")
+    try Data("<html>not an exe</html>".utf8).write(to: invalidFile)
+    #expect(!ExecutableValidator.isValidWindowsExecutable(at: invalidFile))
+}
+
+@Test
+func logEntryFormatsTimestampAsHHMMSS() {
+    let entry = LogEntry(level: .info, message: "Hello")
+    #expect(entry.formattedTimestamp.count == 8)
+    #expect(entry.formattedTimestamp.split(separator: ":").count == 3)
+}

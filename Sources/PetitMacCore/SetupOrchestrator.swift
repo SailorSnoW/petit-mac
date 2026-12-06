@@ -6,6 +6,7 @@ public enum OrchestratorError: LocalizedError {
     case extractedTemplateMissing
     case extractedEngineMissing
     case sikarugirExecutableMissing(URL)
+    case invalidWindowsInstaller
     case hoyoPlayNotInstalledAfterSetup
 
     public var errorDescription: String? {
@@ -13,31 +14,30 @@ public enum OrchestratorError: LocalizedError {
         case .unsupportedMacOS(let version):
             "macOS 14.6 or later is required (detected: \(version))."
         case .rosettaMissing:
-            "Rosetta 2 is required on Apple Silicon. Click \"Rosetta 2\" to continue."
+            "Rosetta 2 is required on Apple Silicon. Click \"Install Rosetta 2\" to continue."
         case .extractedTemplateMissing:
             "Could not find Template-.app bundle after extraction."
         case .extractedEngineMissing:
             "Could not find wswine.bundle after engine extraction."
         case .sikarugirExecutableMissing(let url):
             "Sikarugir executable not found in wrapper: \(url.path)"
+        case .invalidWindowsInstaller:
+            "Selected file is not a valid Windows installer (.exe)."
         case .hoyoPlayNotInstalledAfterSetup:
-            "HoYoPlay was not detected in C:\\Program Files\\HoYoPlay after the installer closed."
+            "HoYoPlay was not detected inside the Windows prefix after the installer closed."
         }
     }
 }
 
 public struct SetupCallbacks: Sendable {
     public let onStepUpdate: @Sendable (SetupStepID, StepStatus) -> Void
-    public let onDownloadProgress: @Sendable (SetupStepID, DownloadProgress) -> Void
     public let onLog: @Sendable (LogEntry.Level, String) -> Void
 
     public init(
         onStepUpdate: @escaping @Sendable (SetupStepID, StepStatus) -> Void,
-        onDownloadProgress: @escaping @Sendable (SetupStepID, DownloadProgress) -> Void,
         onLog: @escaping @Sendable (LogEntry.Level, String) -> Void
     ) {
         self.onStepUpdate = onStepUpdate
-        self.onDownloadProgress = onDownloadProgress
         self.onLog = onLog
     }
 }
@@ -46,14 +46,14 @@ public struct SetupOrchestrator: Sendable {
     public let configuration: LauncherConfiguration
     private let downloader: any ArtifactDownloading
     private let runner: any CommandRunning
-    private let inspector: WrapperInspector
+    private let inspector: any WrapperInspecting
     private let cacheDirectory: URL
 
     public init(
         configuration: LauncherConfiguration = .defaultConfiguration,
         downloader: any ArtifactDownloading = URLSessionArtifactDownloader(),
         runner: any CommandRunning = ProcessCommandRunner(),
-        inspector: WrapperInspector = WrapperInspector(),
+        inspector: any WrapperInspecting = WrapperInspector(),
         cacheDirectory: URL = LauncherConfiguration.cacheDirectoryURL()
     ) {
         self.configuration = configuration
@@ -88,28 +88,33 @@ public struct SetupOrchestrator: Sendable {
         forceRebuild: Bool = false,
         callbacks: SetupCallbacks
     ) async throws -> WrapperInspection {
-        callbacks.onStepUpdate(.systemCheck, .inProgress(progress: 0.3, detail: "Checking Mac…"))
-        let system = inspector.inspectSystem()
-        guard system.isMacOSSupported else {
-            let error = OrchestratorError.unsupportedMacOS(system.macOSVersion)
-            callbacks.onStepUpdate(.systemCheck, .failed(message: error.localizedDescription))
-            throw error
+        try await runStep(.systemCheck, callbacks: callbacks) {
+            callbacks.onStepUpdate(
+                .systemCheck,
+                .inProgress(progress: 0.3, detail: "Checking Mac…")
+            )
+            let system = inspector.inspectSystem()
+            guard system.isMacOSSupported else {
+                throw OrchestratorError.unsupportedMacOS(system.macOSVersion)
+            }
+            guard system.isRosettaInstalled else {
+                throw OrchestratorError.rosettaMissing
+            }
+            let archLabel = system.isAppleSilicon ? "Apple Silicon · Rosetta 2" : "Intel"
+            callbacks.onStepUpdate(
+                .systemCheck,
+                .completed(detail: "macOS \(system.macOSVersion) · \(archLabel)")
+            )
+            callbacks.onLog(
+                .info,
+                "System verified: macOS \(system.macOSVersion) (\(archLabel))"
+            )
         }
-        guard system.isRosettaInstalled else {
-            let error = OrchestratorError.rosettaMissing
-            callbacks.onStepUpdate(.systemCheck, .failed(message: error.localizedDescription))
-            throw error
-        }
-        let archLabel = system.isAppleSilicon ? "Apple Silicon · Rosetta 2" : "Intel"
-        callbacks.onStepUpdate(
-            .systemCheck,
-            .completed(detail: "macOS \(system.macOSVersion) · \(archLabel)")
-        )
-        callbacks.onLog(.info, "System verified: macOS \(system.macOSVersion) (\(archLabel))")
 
         let currentInspection = inspector.inspectWrapper(at: wrapperURL)
-        let needsAssembly =
+        let needsBundleAssembly =
             forceRebuild || !currentInspection.exists || currentInspection.wineVersion == nil
+        let needsPrefixInit = needsBundleAssembly || !currentInspection.hasPrefix
 
         let templateArchiveURL = cacheDirectory.appendingPathComponent(
             configuration.templateArtifact.name
@@ -118,60 +123,67 @@ public struct SetupOrchestrator: Sendable {
             configuration.engineArtifact.name
         )
 
-        if needsAssembly {
-            callbacks.onStepUpdate(
-                .downloadTemplate,
-                .inProgress(progress: 0, detail: "Connecting to GitHub Releases…")
-            )
-            callbacks.onLog(.info, "Downloading \(configuration.templateArtifact.name)…")
-            _ = try await downloader.download(
-                artifact: configuration.templateArtifact,
-                to: templateArchiveURL
-            ) { progress in
-                callbacks.onDownloadProgress(.downloadTemplate, progress)
+        if needsBundleAssembly {
+            try await runStep(.downloadTemplate, callbacks: callbacks) {
                 callbacks.onStepUpdate(
                     .downloadTemplate,
-                    .inProgress(
-                        progress: progress.fractionCompleted,
-                        detail: progress.formattedSummary
+                    .inProgress(progress: 0, detail: "Connecting to GitHub Releases…")
+                )
+                callbacks.onLog(.info, "Downloading \(configuration.templateArtifact.name)…")
+                _ = try await downloader.download(
+                    artifact: configuration.templateArtifact,
+                    to: templateArchiveURL
+                ) { progress in
+                    callbacks.onStepUpdate(
+                        .downloadTemplate,
+                        .inProgress(
+                            progress: progress.fractionCompleted,
+                            detail: progress.formattedSummary
+                        )
+                    )
+                }
+                callbacks.onStepUpdate(
+                    .downloadTemplate,
+                    .completed(
+                        detail: "v\(configuration.templateArtifact.version) · SHA-256 verified"
                     )
                 )
             }
-            callbacks.onStepUpdate(
-                .downloadTemplate,
-                .completed(detail: "v\(configuration.templateArtifact.version) · SHA-256 verified")
-            )
 
-            callbacks.onStepUpdate(
-                .downloadEngine,
-                .inProgress(progress: 0, detail: "Connecting to GitHub Releases…")
-            )
-            callbacks.onLog(.info, "Downloading \(configuration.engineArtifact.name)…")
-            _ = try await downloader.download(
-                artifact: configuration.engineArtifact,
-                to: engineArchiveURL
-            ) { progress in
-                callbacks.onDownloadProgress(.downloadEngine, progress)
+            try await runStep(.downloadEngine, callbacks: callbacks) {
                 callbacks.onStepUpdate(
                     .downloadEngine,
-                    .inProgress(
-                        progress: progress.fractionCompleted,
-                        detail: progress.formattedSummary
+                    .inProgress(progress: 0, detail: "Connecting to GitHub Releases…")
+                )
+                callbacks.onLog(.info, "Downloading \(configuration.engineArtifact.name)…")
+                _ = try await downloader.download(
+                    artifact: configuration.engineArtifact,
+                    to: engineArchiveURL
+                ) { progress in
+                    callbacks.onStepUpdate(
+                        .downloadEngine,
+                        .inProgress(
+                            progress: progress.fractionCompleted,
+                            detail: progress.formattedSummary
+                        )
+                    )
+                }
+                callbacks.onStepUpdate(
+                    .downloadEngine,
+                    .completed(
+                        detail: "Wine \(configuration.engineArtifact.version) · SHA-256 verified"
                     )
                 )
             }
-            callbacks.onStepUpdate(
-                .downloadEngine,
-                .completed(
-                    detail: "Wine \(configuration.engineArtifact.version) · SHA-256 verified")
-            )
 
-            try await assembleWrapperBundle(
-                wrapperURL: wrapperURL,
-                templateArchiveURL: templateArchiveURL,
-                engineArchiveURL: engineArchiveURL,
-                callbacks: callbacks
-            )
+            try await runStep(.assembleWrapper, callbacks: callbacks) {
+                try await assembleWrapperBundle(
+                    wrapperURL: wrapperURL,
+                    templateArchiveURL: templateArchiveURL,
+                    engineArchiveURL: engineArchiveURL,
+                    callbacks: callbacks
+                )
+            }
         } else {
             callbacks.onStepUpdate(
                 .downloadTemplate,
@@ -181,15 +193,28 @@ public struct SetupOrchestrator: Sendable {
                 .downloadEngine,
                 .completed(detail: currentInspection.wineVersion ?? "Wine 11 ready")
             )
-            callbacks.onStepUpdate(
-                .assembleWrapper,
-                .completed(detail: "Windows 10 prefix already configured")
-            )
+
+            if needsPrefixInit {
+                try await runStep(.assembleWrapper, callbacks: callbacks) {
+                    try await initializeWinePrefix(at: wrapperURL, callbacks: callbacks)
+                    callbacks.onStepUpdate(
+                        .assembleWrapper,
+                        .completed(detail: "Windows 10 prefix · DXMT + MSync ready")
+                    )
+                }
+            } else {
+                callbacks.onStepUpdate(
+                    .assembleWrapper,
+                    .completed(detail: "Windows 10 prefix already configured")
+                )
+            }
         }
 
         let afterAssembly = inspector.inspectWrapper(at: wrapperURL)
         if !afterAssembly.hasVCRuntime {
-            try await installVCRuntime(in: wrapperURL, callbacks: callbacks)
+            try await runStep(.installVCRuntime, callbacks: callbacks) {
+                try await installVCRuntime(in: wrapperURL, callbacks: callbacks)
+            }
         } else {
             callbacks.onStepUpdate(
                 .installVCRuntime,
@@ -199,7 +224,10 @@ public struct SetupOrchestrator: Sendable {
 
         let updatedInspection = inspector.inspectWrapper(at: wrapperURL)
         if updatedInspection.hasHoYoPlay {
-            try configureLauncherPlist(at: wrapperURL)
+            try configureLauncherPlist(
+                at: wrapperURL,
+                detectedLauncherPath: updatedInspection.detectedLauncherPath
+            )
             callbacks.onStepUpdate(
                 .installHoYoPlay,
                 .completed(detail: "HoYoPlay detected and linked")
@@ -222,7 +250,6 @@ public struct SetupOrchestrator: Sendable {
                 to: installerURL,
                 expectedByteCount: 230_000_000
             ) { progress in
-                callbacks.onDownloadProgress(.installHoYoPlay, progress)
                 callbacks.onStepUpdate(
                     .installHoYoPlay,
                     .inProgress(
@@ -262,59 +289,63 @@ public struct SetupOrchestrator: Sendable {
         in wrapperURL: URL,
         callbacks: SetupCallbacks
     ) async throws -> WrapperInspection {
-        let executable = sikarugirExecutableURL(for: wrapperURL)
-        guard FileManager.default.fileExists(atPath: executable.path) else {
-            throw OrchestratorError.sikarugirExecutableMissing(executable)
-        }
+        try await runStep(.installHoYoPlay, callbacks: callbacks) {
+            guard ExecutableValidator.isValidWindowsExecutable(at: installerURL) else {
+                throw OrchestratorError.invalidWindowsInstaller
+            }
 
-        callbacks.onStepUpdate(
-            .installHoYoPlay,
-            .inProgress(
-                progress: 0.85,
-                detail: "HoYoPlay window open — complete setup then close the launcher"
+            let executable = WrapperPaths(wrapperURL: wrapperURL).sikarugirExecutableURL
+            guard FileManager.default.fileExists(atPath: executable.path) else {
+                throw OrchestratorError.sikarugirExecutableMissing(executable)
+            }
+
+            callbacks.onStepUpdate(
+                .installHoYoPlay,
+                .inProgress(
+                    progress: 0.85,
+                    detail: "HoYoPlay window open — complete setup then close the launcher"
+                )
             )
-        )
-        callbacks.onLog(.command, "Sikarugir WSS-installer \(installerURL.lastPathComponent)")
+            callbacks.onLog(.command, "Sikarugir WSS-installer \(installerURL.lastPathComponent)")
 
-        let result = try await runner.run(
-            executableURL: executable,
-            arguments: ["WSS-installer", installerURL.path],
-            currentDirectoryURL: nil
-        ) { line in
-            callbacks.onLog(.info, line)
-        }
+            let result = try await runner.run(
+                executableURL: executable,
+                arguments: ["WSS-installer", installerURL.path],
+                currentDirectoryURL: nil
+            ) { line in
+                callbacks.onLog(.info, line)
+            }
 
-        guard result.exitCode == 0 else {
-            let error = CommandError.nonZeroExit(
-                executable: "Sikarugir WSS-installer",
-                exitCode: result.exitCode,
-                tailOutput: lastLines(result.output)
+            guard result.exitCode == 0 else {
+                throw CommandError.nonZeroExit(
+                    executable: "Sikarugir WSS-installer",
+                    exitCode: result.exitCode,
+                    tailOutput: lastLines(result.output)
+                )
+            }
+
+            let inspection = inspector.inspectWrapper(at: wrapperURL)
+            guard inspection.hasHoYoPlay else {
+                throw OrchestratorError.hoyoPlayNotInstalledAfterSetup
+            }
+
+            let launcherPath =
+                inspection.detectedLauncherPath ?? configuration.launcherExecutablePath
+            try configureLauncherPlist(at: wrapperURL, detectedLauncherPath: launcherPath)
+            callbacks.onStepUpdate(
+                .installHoYoPlay,
+                .completed(detail: "HoYoPlay installed and linked to \(configuration.wrapperName)")
             )
-            callbacks.onStepUpdate(.installHoYoPlay, .failed(message: error.localizedDescription))
-            throw error
+            callbacks.onLog(.info, "Info.plist updated to \(launcherPath)")
+            return inspector.inspectWrapper(at: wrapperURL)
         }
-
-        let inspection = inspector.inspectWrapper(at: wrapperURL)
-        guard inspection.hasHoYoPlay else {
-            let error = OrchestratorError.hoyoPlayNotInstalledAfterSetup
-            callbacks.onStepUpdate(.installHoYoPlay, .failed(message: error.localizedDescription))
-            throw error
-        }
-
-        try configureLauncherPlist(at: wrapperURL)
-        callbacks.onStepUpdate(
-            .installHoYoPlay,
-            .completed(detail: "HoYoPlay installed and linked to PetitPlanet.app")
-        )
-        callbacks.onLog(.info, "Info.plist updated to \(configuration.launcherExecutablePath)")
-        return inspector.inspectWrapper(at: wrapperURL)
     }
 
     public func launchGame(
         at wrapperURL: URL,
         onLog: @escaping @Sendable (LogEntry.Level, String) -> Void
     ) async throws {
-        let executable = sikarugirExecutableURL(for: wrapperURL)
+        let executable = WrapperPaths(wrapperURL: wrapperURL).sikarugirExecutableURL
         guard FileManager.default.fileExists(atPath: executable.path) else {
             throw OrchestratorError.sikarugirExecutableMissing(executable)
         }
@@ -341,7 +372,7 @@ public struct SetupOrchestrator: Sendable {
         at wrapperURL: URL,
         onLog: @escaping @Sendable (LogEntry.Level, String) -> Void
     ) async {
-        let executable = sikarugirExecutableURL(for: wrapperURL)
+        let executable = WrapperPaths(wrapperURL: wrapperURL).sikarugirExecutableURL
         guard FileManager.default.fileExists(atPath: executable.path) else { return }
         onLog(.command, "Sikarugir WSS-wineserverkill")
         _ = try? await runner.run(
@@ -376,11 +407,7 @@ public struct SetupOrchestrator: Sendable {
         defer { try? fileManager.removeItem(at: stagingDir) }
 
         onProgress(0.82, "Extracting Wine + DXMT engine…")
-        let callbacks = SetupCallbacks(
-            onStepUpdate: { _, _ in },
-            onDownloadProgress: { _, _ in },
-            onLog: onLog
-        )
+        let callbacks = SetupCallbacks(onStepUpdate: { _, _ in }, onLog: onLog)
         try await extractTarXZ(archiveURL: archiveURL, to: stagingDir, callbacks: callbacks)
 
         let extractedWineURL = stagingDir.appendingPathComponent("wswine.bundle", isDirectory: true)
@@ -388,20 +415,38 @@ public struct SetupOrchestrator: Sendable {
             throw OrchestratorError.extractedEngineMissing
         }
 
+        onProgress(0.88, "Stopping background Wine processes…")
+        await stopGame(at: wrapperURL, onLog: onLog)
+
         onProgress(0.92, "Replacing engine (prefix and game preserved)…")
-        let destinationWineURL =
-            wrapperURL
-            .appendingPathComponent("Contents", isDirectory: true)
-            .appendingPathComponent("SharedSupport", isDirectory: true)
-            .appendingPathComponent("wine", isDirectory: true)
-        if fileManager.fileExists(atPath: destinationWineURL.path) {
-            try fileManager.removeItem(at: destinationWineURL)
-        }
-        try fileManager.moveItem(at: extractedWineURL, to: destinationWineURL)
+        let destinationWineURL = WrapperPaths(wrapperURL: wrapperURL).wineURL
+        try Self.replaceDirectorySafely(at: destinationWineURL, with: extractedWineURL)
 
         onProgress(1.0, "Engine updated to \(artifact.version)")
         onLog(.info, "Wine engine updated to \(artifact.version) without modifying the prefix.")
         return inspector.inspectWrapper(at: wrapperURL)
+    }
+
+    public func updateWrapperSettings(
+        at wrapperURL: URL,
+        enableMetalHUD: Bool,
+        enableMSync: Bool
+    ) throws -> WrapperInspection {
+        var settings = try WrapperPlistManager.readSettings(wrapperURL: wrapperURL)
+        settings.enableMetalHUD = enableMetalHUD
+        settings.enableMSync = enableMSync
+        try WrapperPlistManager.applySettings(settings, to: wrapperURL)
+        return inspector.inspectWrapper(at: wrapperURL)
+    }
+
+    public func resetManagedInstallation(at wrapperURL: URL) throws {
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: wrapperURL.path) {
+            try fileManager.removeItem(at: wrapperURL)
+        }
+        if fileManager.fileExists(atPath: cacheDirectory.path) {
+            try fileManager.removeItem(at: cacheDirectory)
+        }
     }
 
     private func assembleWrapperBundle(
@@ -455,9 +500,6 @@ public struct SetupOrchestrator: Sendable {
 
         let parentDir = wrapperURL.deletingLastPathComponent()
         try fileManager.createDirectory(at: parentDir, withIntermediateDirectories: true)
-        if fileManager.fileExists(atPath: wrapperURL.path) {
-            try fileManager.removeItem(at: wrapperURL)
-        }
 
         callbacks.onStepUpdate(
             .assembleWrapper,
@@ -466,36 +508,42 @@ public struct SetupOrchestrator: Sendable {
                 detail: "Assembling \(wrapperURL.lastPathComponent) bundle…"
             )
         )
-        try fileManager.moveItem(at: templateApp, to: wrapperURL)
+        try Self.replaceDirectorySafely(at: wrapperURL, with: templateApp)
 
-        let destinationWineURL =
-            wrapperURL
-            .appendingPathComponent("Contents", isDirectory: true)
-            .appendingPathComponent("SharedSupport", isDirectory: true)
-            .appendingPathComponent("wine", isDirectory: true)
-        if fileManager.fileExists(atPath: destinationWineURL.path) {
-            try fileManager.removeItem(at: destinationWineURL)
-        }
-        try fileManager.moveItem(at: wineBundleURL, to: destinationWineURL)
+        let paths = WrapperPaths(wrapperURL: wrapperURL)
+        try Self.replaceDirectorySafely(at: paths.wineURL, with: wineBundleURL)
 
         try WrapperPlistManager.applySettings(
             WrapperSettings(
-                bundleName: "PetitPlanet",
+                bundleName: configuration.bundleName,
                 bundleIdentifier: configuration.bundleIdentifier,
                 programPath: "/nothing.exe",
                 enableMetalHUD: configuration.enableMetalHUD,
-                enableMSync: configuration.enableMSync,
-                enableD3DMetal: false,
-                enableDXVK: false
+                enableMSync: configuration.enableMSync
             ),
             to: wrapperURL
         )
 
+        try await initializeWinePrefix(at: wrapperURL, callbacks: callbacks)
+
+        callbacks.onStepUpdate(
+            .assembleWrapper,
+            .completed(detail: "Windows 10 prefix · DXMT + MSync ready")
+        )
+    }
+
+    private func initializeWinePrefix(
+        at wrapperURL: URL,
+        callbacks: SetupCallbacks
+    ) async throws {
         callbacks.onStepUpdate(
             .assembleWrapper,
             .inProgress(progress: 0.85, detail: "Initializing Windows 10 prefix…")
         )
-        let executable = sikarugirExecutableURL(for: wrapperURL)
+        let executable = WrapperPaths(wrapperURL: wrapperURL).sikarugirExecutableURL
+        guard FileManager.default.fileExists(atPath: executable.path) else {
+            throw OrchestratorError.sikarugirExecutableMissing(executable)
+        }
         callbacks.onLog(.command, "Sikarugir WSS-wineprefixcreate")
         let prefixResult = try await runner.run(
             executableURL: executable,
@@ -511,11 +559,6 @@ public struct SetupOrchestrator: Sendable {
                 tailOutput: lastLines(prefixResult.output)
             )
         }
-
-        callbacks.onStepUpdate(
-            .assembleWrapper,
-            .completed(detail: "Windows 10 prefix · DXMT + MSync ready")
-        )
     }
 
     private func installVCRuntime(
@@ -524,7 +567,11 @@ public struct SetupOrchestrator: Sendable {
     ) async throws {
         try await ensureWinetricksScript(in: wrapperURL, callbacks: callbacks)
 
-        let executable = sikarugirExecutableURL(for: wrapperURL)
+        let executable = WrapperPaths(wrapperURL: wrapperURL).sikarugirExecutableURL
+        guard FileManager.default.fileExists(atPath: executable.path) else {
+            throw OrchestratorError.sikarugirExecutableMissing(executable)
+        }
+
         callbacks.onStepUpdate(
             .installVCRuntime,
             .inProgress(progress: 0.35, detail: "Silently installing vcrun2022…")
@@ -539,13 +586,11 @@ public struct SetupOrchestrator: Sendable {
             callbacks.onLog(.info, line)
         }
         guard result.exitCode == 0 else {
-            let error = CommandError.nonZeroExit(
+            throw CommandError.nonZeroExit(
                 executable: "Sikarugir WSS-winetricks",
                 exitCode: result.exitCode,
                 tailOutput: lastLines(result.output)
             )
-            callbacks.onStepUpdate(.installVCRuntime, .failed(message: error.localizedDescription))
-            throw error
         }
 
         callbacks.onStepUpdate(
@@ -558,44 +603,51 @@ public struct SetupOrchestrator: Sendable {
         in wrapperURL: URL,
         callbacks: SetupCallbacks
     ) async throws {
-        let scriptURL =
-            wrapperURL
-            .appendingPathComponent("Contents", isDirectory: true)
-            .appendingPathComponent("SharedSupport", isDirectory: true)
-            .appendingPathComponent("winetricks")
+        let paths = WrapperPaths(wrapperURL: wrapperURL)
+        let scriptURL = paths.winetricksURL
+        let fileManager = FileManager.default
+        let artifact = configuration.winetricksArtifact
 
-        if FileManager.default.isExecutableFile(atPath: scriptURL.path) {
+        if fileManager.isExecutableFile(atPath: scriptURL.path),
+            (try? ChecksumVerifier.verify(fileURL: scriptURL, expectedSHA256: artifact.sha256))
+                != nil
+        {
             return
         }
 
         callbacks.onStepUpdate(
             .installVCRuntime,
-            .inProgress(progress: 0.15, detail: "Fetching winetricks (Sikarugir)…")
+            .inProgress(progress: 0.15, detail: "Fetching verified winetricks…")
         )
-        callbacks.onLog(.info, "Downloading winetricks from Sikarugir-App/winetricks…")
+        callbacks.onLog(.info, "Downloading pinned winetricks (\(artifact.version))…")
 
-        let (data, response) = try await URLSession.shared.data(
-            from: configuration.winetricksScriptURL
+        let cachedScriptURL = cacheDirectory.appendingPathComponent(artifact.name)
+        _ = try await downloader.download(artifact: artifact, to: cachedScriptURL) { _ in }
+
+        try fileManager.createDirectory(
+            at: paths.sharedSupportURL,
+            withIntermediateDirectories: true
         )
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw DownloadError.invalidHTTPResponse(statusCode: http.statusCode)
+        if fileManager.fileExists(atPath: scriptURL.path) {
+            try fileManager.removeItem(at: scriptURL)
         }
-
-        try data.write(to: scriptURL, options: .atomic)
-        try FileManager.default.setAttributes(
+        try fileManager.copyItem(at: cachedScriptURL, to: scriptURL)
+        try fileManager.setAttributes(
             [.posixPermissions: 0o755],
             ofItemAtPath: scriptURL.path
         )
     }
 
-    private func configureLauncherPlist(at wrapperURL: URL) throws {
+    private func configureLauncherPlist(at wrapperURL: URL, detectedLauncherPath: String?) throws {
         var settings =
             (try? WrapperPlistManager.readSettings(wrapperURL: wrapperURL))
-            ?? WrapperSettings()
-        settings.programPath = configuration.launcherExecutablePath
-        settings.enableD3DMetal = false
-        settings.enableDXVK = false
-        settings.enableMSync = configuration.enableMSync
+            ?? WrapperSettings(
+                bundleName: configuration.bundleName,
+                bundleIdentifier: configuration.bundleIdentifier,
+                enableMetalHUD: configuration.enableMetalHUD,
+                enableMSync: configuration.enableMSync
+            )
+        settings.programPath = detectedLauncherPath ?? configuration.launcherExecutablePath
         try WrapperPlistManager.applySettings(settings, to: wrapperURL)
     }
 
@@ -621,11 +673,47 @@ public struct SetupOrchestrator: Sendable {
         }
     }
 
-    private func sikarugirExecutableURL(for wrapperURL: URL) -> URL {
-        wrapperURL
-            .appendingPathComponent("Contents", isDirectory: true)
-            .appendingPathComponent("MacOS", isDirectory: true)
-            .appendingPathComponent("Sikarugir")
+    private func runStep<T>(
+        _ stepID: SetupStepID,
+        callbacks: SetupCallbacks,
+        operation: () async throws -> T
+    ) async throws -> T {
+        do {
+            return try await operation()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as DownloadError where error.isCancelled {
+            throw error
+        } catch {
+            callbacks.onStepUpdate(stepID, .failed(message: error.localizedDescription))
+            throw error
+        }
+    }
+
+    private static func replaceDirectorySafely(at destinationURL: URL, with sourceURL: URL) throws {
+        let fileManager = FileManager.default
+        let hadExisting = fileManager.fileExists(atPath: destinationURL.path)
+        let backupURL = destinationURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(destinationURL.lastPathComponent).backup-\(UUID().uuidString)",
+            isDirectory: true
+        )
+
+        if hadExisting {
+            try fileManager.moveItem(at: destinationURL, to: backupURL)
+        }
+
+        do {
+            try fileManager.moveItem(at: sourceURL, to: destinationURL)
+            if hadExisting {
+                try? fileManager.removeItem(at: backupURL)
+            }
+        } catch {
+            if hadExisting, fileManager.fileExists(atPath: backupURL.path) {
+                try? fileManager.removeItem(at: destinationURL)
+                try? fileManager.moveItem(at: backupURL, to: destinationURL)
+            }
+            throw error
+        }
     }
 
     private func lastLines(_ output: String) -> String {

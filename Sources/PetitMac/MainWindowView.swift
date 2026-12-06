@@ -42,8 +42,15 @@ struct MainWindowView: View {
             allowedContentTypes: [UTType(filenameExtension: "exe") ?? .data],
             allowsMultipleSelection: false
         ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                viewModel.runHoYoPlayInstaller(installerURL: url)
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    viewModel.runHoYoPlayInstaller(installerURL: url)
+                }
+            case .failure(let error):
+                viewModel.reportError(
+                    "Could not open installer file: \(error.localizedDescription)"
+                )
             }
         }
         .confirmationDialog(
@@ -159,43 +166,14 @@ struct MainWindowView: View {
     }
 
     private var statusBadge: some View {
-        let color: Color =
-            if viewModel.isGameRunning {
-                PetitStyle.meadowGreen
-            } else if viewModel.isBusy {
-                PetitStyle.starGold
-            } else if viewModel.isReadyToPlay {
-                PetitStyle.meadowGreen
-            } else if !viewModel.systemStatus.isMacOSSupported {
-                PetitStyle.coral
-            } else if viewModel.needsRosettaInstall {
-                PetitStyle.starAmber
-            } else {
-                PetitStyle.starseaBlue
-            }
-
-        let label =
-            if viewModel.isGameRunning {
-                "Playing"
-            } else if viewModel.isUpdatingEngine {
-                "Updating"
-            } else if viewModel.isWorking {
-                "Setting Up"
-            } else if viewModel.isReadyToPlay {
-                "Ready"
-            } else if !viewModel.systemStatus.isMacOSSupported {
-                "Unsupported"
-            } else if viewModel.needsRosettaInstall {
-                "Needs Rosetta"
-            } else {
-                "Setup"
-            }
+        let status = viewModel.statusPresentation
+        let color = status.tone.color
 
         return HStack(spacing: 5) {
             Circle()
                 .fill(color)
                 .frame(width: 6, height: 6)
-            Text(label)
+            Text(status.label)
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(PetitStyle.inkPrimary)
         }
@@ -203,7 +181,7 @@ struct MainWindowView: View {
         .padding(.vertical, 4)
         .adaptiveGlassCapsule(tint: color.opacity(0.20), borderColor: color.opacity(0.42))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Status: \(label)")
+        .accessibilityLabel("Status: \(status.label)")
     }
 
     private func errorBannerView(_ message: String) -> some View {

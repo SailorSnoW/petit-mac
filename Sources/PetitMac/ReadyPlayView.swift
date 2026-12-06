@@ -179,7 +179,12 @@ struct ReadyPlayView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .tint(PetitStyle.starGold)
-                .disabled(viewModel.isBusy)
+                .disabled(viewModel.isBusy || viewModel.isGameRunning)
+                .help(
+                    viewModel.isGameRunning
+                        ? "Close the game to change performance options."
+                        : "Show live frame rate and GPU stats while playing."
+                )
             }
 
             Spacer(minLength: 8)

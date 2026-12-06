@@ -3,7 +3,7 @@ import PetitMacCore
 import Testing
 
 @Test
-func wrapperPlistManagerPreservesUnknownKeysAndAppliesDXMTDefaults() throws {
+func wrapperPlistManagerPreservesUnknownKeysAndEnforcesDXMTDefaults() throws {
     let tempWrapper = FileManager.default.temporaryDirectory.appendingPathComponent(
         "petitmac-wrapper-\(UUID().uuidString).app",
         isDirectory: true
@@ -35,9 +35,7 @@ func wrapperPlistManagerPreservesUnknownKeysAndAppliesDXMTDefaults() throws {
         bundleIdentifier: "dev.petitmac.PetitPlanet",
         programPath: "/Program Files/HoYoPlay/launcher.exe",
         enableMetalHUD: true,
-        enableMSync: true,
-        enableD3DMetal: false,
-        enableDXVK: false
+        enableMSync: true
     )
     try WrapperPlistManager.applySettings(target, to: tempWrapper)
 
@@ -48,4 +46,8 @@ func wrapperPlistManagerPreservesUnknownKeysAndAppliesDXMTDefaults() throws {
     let dict =
         try PropertyListSerialization.propertyList(from: updatedData, format: nil) as? [String: Any]
     #expect(dict?["CustomPreservedKey"] as? String == "keep-me")
+    #expect((dict?["D3DMETAL"] as? NSNumber)?.intValue == 0)
+    #expect((dict?["DXVK"] as? NSNumber)?.intValue == 0)
+    #expect((dict?["WINEESYNC"] as? NSNumber)?.intValue == 1)
+    #expect((dict?["Winetricks silent"] as? NSNumber)?.intValue == 1)
 }

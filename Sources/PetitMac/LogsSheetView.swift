@@ -12,12 +12,6 @@ struct LogsSheetView: View {
     @State private var filter: LogFilter = .all
     @State private var didCopy = false
 
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        return formatter
-    }()
-
     private var filteredLogs: [LogEntry] {
         switch filter {
         case .all:
@@ -99,7 +93,7 @@ struct LogsSheetView: View {
                         } else {
                             ForEach(filteredLogs) { entry in
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Text(Self.timeFormatter.string(from: entry.timestamp))
+                                    Text(entry.formattedTimestamp)
                                         .font(.system(.caption2, design: .monospaced))
                                         .foregroundStyle(PetitStyle.inkMuted)
 

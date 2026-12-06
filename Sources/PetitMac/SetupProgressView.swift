@@ -1,6 +1,5 @@
 import PetitMacCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct SetupProgressView: View {
     @Bindable var viewModel: LauncherViewModel
@@ -202,15 +201,20 @@ struct SetupProgressView: View {
                 ? PetitStyle.starGold.opacity(0.20) : PetitStyle.starAmber.opacity(0.12),
             borderColor: isDropTargeted ? PetitStyle.starGold : PetitStyle.starAmber.opacity(0.45)
         )
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            guard let provider = providers.first else { return false }
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url, url.pathExtension.lowercased() == "exe" else { return }
-                Task { @MainActor in
-                    viewModel.runHoYoPlayInstaller(installerURL: url)
-                }
+        .dropDestination(for: URL.self) { items, _ in
+            guard !viewModel.isBusy && !viewModel.isGameRunning, let url = items.first else {
+                return false
             }
+            guard url.pathExtension.lowercased() == "exe" else {
+                viewModel.reportError(
+                    "\"\(url.lastPathComponent)\" is not a Windows installer (.exe)."
+                )
+                return false
+            }
+            viewModel.runHoYoPlayInstaller(installerURL: url)
             return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted && !viewModel.isBusy
         }
     }
 }

@@ -9,57 +9,6 @@ public enum SetupStepID: String, CaseIterable, Identifiable, Sendable {
     case installHoYoPlay
 
     public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .systemCheck:
-            "System Check"
-        case .downloadTemplate:
-            "Sikarugir Template"
-        case .downloadEngine:
-            "Wine 11 + DXMT Engine"
-        case .assembleWrapper:
-            "Wrapper & Prefix"
-        case .installVCRuntime:
-            "Visual C++ 2022"
-        case .installHoYoPlay:
-            "HoYoPlay Installer"
-        }
-    }
-
-    public var subtitle: String {
-        switch self {
-        case .systemCheck:
-            "Apple Silicon, macOS 14.6+ and Rosetta 2"
-        case .downloadTemplate:
-            "Official Sikarugir container (SHA-256 verified)"
-        case .downloadEngine:
-            "Wine 11.0 + native Metal DXMT (no D3DMetal)"
-        case .assembleWrapper:
-            "Windows 10 prefix setup + MSync"
-        case .installVCRuntime:
-            "VC++ runtime libraries required by HoYoPlay"
-        case .installHoYoPlay:
-            "Official installation & launcher.exe binding"
-        }
-    }
-
-    public var systemImage: String {
-        switch self {
-        case .systemCheck:
-            "cpu"
-        case .downloadTemplate:
-            "shippingbox"
-        case .downloadEngine:
-            "sparkles.rectangle.stack"
-        case .assembleWrapper:
-            "wrench.and.screwdriver"
-        case .installVCRuntime:
-            "cube.transparent"
-        case .installHoYoPlay:
-            "gamecontroller"
-        }
-    }
 }
 
 public struct DownloadProgress: Sendable, Equatable {
@@ -154,25 +103,19 @@ public struct WrapperSettings: Sendable, Equatable {
     public var programPath: String
     public var enableMetalHUD: Bool
     public var enableMSync: Bool
-    public var enableD3DMetal: Bool
-    public var enableDXVK: Bool
 
     public init(
         bundleName: String = "PetitPlanet",
         bundleIdentifier: String = "dev.petitmac.PetitPlanet",
         programPath: String = "/Program Files/HoYoPlay/launcher.exe",
         enableMetalHUD: Bool = false,
-        enableMSync: Bool = true,
-        enableD3DMetal: Bool = false,
-        enableDXVK: Bool = false
+        enableMSync: Bool = true
     ) {
         self.bundleName = bundleName
         self.bundleIdentifier = bundleIdentifier
         self.programPath = programPath
         self.enableMetalHUD = enableMetalHUD
         self.enableMSync = enableMSync
-        self.enableD3DMetal = enableD3DMetal
-        self.enableDXVK = enableDXVK
     }
 }
 
@@ -199,6 +142,36 @@ public struct SystemStatus: Sendable, Equatable {
     }
 }
 
+public enum WineVersionParser {
+    public static func versionNumbers(in raw: String) -> [Int] {
+        let stripped = raw.replacing(/^(?i)ws\d+/, with: "")
+        return stripped.matches(of: /\d+/).compactMap { Int($0.output) }
+    }
+
+    public static func shortLabel(for raw: String?) -> String {
+        guard let raw else { return "Wine 11" }
+        let numbers = versionNumbers(in: raw)
+        if numbers.count >= 2 {
+            return "Wine \(numbers[0]).\(numbers[1])"
+        }
+        if let first = numbers.first {
+            return "Wine \(first)"
+        }
+        return raw
+    }
+}
+
+public enum ExecutableValidator {
+    public static func isValidWindowsExecutable(at fileURL: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return false }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 2), header.count == 2 else {
+            return false
+        }
+        return header[0] == 0x4D && header[1] == 0x5A
+    }
+}
+
 public struct WrapperInspection: Sendable, Equatable {
     public let wrapperURL: URL
     public let exists: Bool
@@ -206,6 +179,7 @@ public struct WrapperInspection: Sendable, Equatable {
     public let hasPrefix: Bool
     public let hasVCRuntime: Bool
     public let hasHoYoPlay: Bool
+    public let detectedLauncherPath: String?
     public let settings: WrapperSettings?
 
     public init(
@@ -215,6 +189,7 @@ public struct WrapperInspection: Sendable, Equatable {
         hasPrefix: Bool,
         hasVCRuntime: Bool,
         hasHoYoPlay: Bool,
+        detectedLauncherPath: String? = nil,
         settings: WrapperSettings?
     ) {
         self.wrapperURL = wrapperURL
@@ -223,6 +198,7 @@ public struct WrapperInspection: Sendable, Equatable {
         self.hasPrefix = hasPrefix
         self.hasVCRuntime = hasVCRuntime
         self.hasHoYoPlay = hasHoYoPlay
+        self.detectedLauncherPath = detectedLauncherPath
         self.settings = settings
     }
 
@@ -232,8 +208,8 @@ public struct WrapperInspection: Sendable, Equatable {
 
     public func needsPinnedEngineUpgrade(pinnedVersion: String) -> Bool {
         guard isReadyToLaunch, let wineVersion else { return false }
-        let installed = Self.versionNumbers(in: wineVersion)
-        let pinned = Self.versionNumbers(in: pinnedVersion)
+        let installed = WineVersionParser.versionNumbers(in: wineVersion)
+        let pinned = WineVersionParser.versionNumbers(in: pinnedVersion)
         guard !installed.isEmpty, !pinned.isEmpty else { return false }
 
         let count = max(installed.count, pinned.count)
@@ -245,10 +221,6 @@ public struct WrapperInspection: Sendable, Equatable {
             }
         }
         return false
-    }
-
-    private static func versionNumbers(in raw: String) -> [Int] {
-        raw.matches(of: /\d+/).compactMap { Int($0.output) }
     }
 }
 
@@ -276,4 +248,16 @@ public struct LogEntry: Identifiable, Sendable, Equatable {
         self.level = level
         self.message = message
     }
+
+    public var formattedTimestamp: String {
+        timestamp.formatted(Self.timestampFormat)
+    }
+
+    private static let timestampFormat = Date.VerbatimFormatStyle(
+        format:
+            "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
+        locale: Locale(identifier: "en_US_POSIX"),
+        timeZone: .current,
+        calendar: .current
+    )
 }

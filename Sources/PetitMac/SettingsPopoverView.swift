@@ -44,6 +44,12 @@ struct SettingsPopoverView: View {
                         set: { viewModel.updateMSync($0) }
                     )
                 )
+
+                if viewModel.isGameRunning {
+                    Text("Close the game to change performance options.")
+                        .font(.caption2)
+                        .foregroundStyle(PetitStyle.inkMuted)
+                }
             }
             .padding(11)
             .background(
@@ -143,7 +149,10 @@ struct SettingsPopoverView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .tint(PetitStyle.starGold)
-                .disabled(!viewModel.wrapperInspection.exists || viewModel.isBusy)
+                .disabled(
+                    !viewModel.wrapperInspection.exists || viewModel.isBusy
+                        || viewModel.isGameRunning
+                )
         }
     }
 }

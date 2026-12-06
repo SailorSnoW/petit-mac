@@ -1,7 +1,9 @@
+import AppKit
 import SwiftUI
 
 struct MenuBarStatusView: View {
     @Bindable var viewModel: LauncherViewModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -26,7 +28,7 @@ struct MenuBarStatusView: View {
                         .foregroundStyle(PetitStyle.starGold)
                 } else {
                     Circle()
-                        .fill(statusDotColor)
+                        .fill(viewModel.statusPresentation.tone.color)
                         .frame(width: 8, height: 8)
                 }
             }
@@ -62,7 +64,7 @@ struct MenuBarStatusView: View {
                     .disabled(viewModel.isBusy)
                 } else {
                     Button {
-                        viewModel.bringMainWindowToFront()
+                        openMainWindow()
                         if !viewModel.needsRosettaInstall && viewModel.systemStatus.isMacOSSupported
                         {
                             viewModel.startAutomatedSetup()
@@ -81,7 +83,7 @@ struct MenuBarStatusView: View {
                 }
 
                 Button {
-                    viewModel.bringMainWindowToFront()
+                    openMainWindow()
                 } label: {
                     Image(systemName: "macwindow")
                 }
@@ -102,7 +104,12 @@ struct MenuBarStatusView: View {
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .tint(PetitStyle.starGold)
-                .disabled(viewModel.isBusy)
+                .disabled(viewModel.isBusy || viewModel.isGameRunning)
+                .help(
+                    viewModel.isGameRunning
+                        ? "Close the game to change performance options."
+                        : "Show live frame rate and GPU stats while playing."
+                )
             }
 
             Divider()
@@ -110,7 +117,7 @@ struct MenuBarStatusView: View {
 
             HStack {
                 Button {
-                    viewModel.bringMainWindowToFront()
+                    openMainWindow()
                     viewModel.isLogsSheetPresented = true
                 } label: {
                     Label("Activity Logs", systemImage: "terminal")
@@ -122,6 +129,7 @@ struct MenuBarStatusView: View {
                 Spacer()
 
                 Button("Quit") {
+                    viewModel.prepareForTermination()
                     NSApp.terminate(nil)
                 }
                 .buttonStyle(.plain)
@@ -135,16 +143,8 @@ struct MenuBarStatusView: View {
         .preferredColorScheme(.dark)
     }
 
-    private var statusDotColor: Color {
-        if viewModel.isGameRunning || viewModel.isReadyToPlay {
-            return PetitStyle.meadowGreen
-        }
-        if !viewModel.systemStatus.isMacOSSupported {
-            return PetitStyle.coral
-        }
-        if viewModel.needsRosettaInstall {
-            return PetitStyle.starAmber
-        }
-        return PetitStyle.starseaBlue
+    private func openMainWindow() {
+        openWindow(id: PetitMacSceneID.mainWindow)
+        NSApp.activate(ignoringOtherApps: true)
     }
 }

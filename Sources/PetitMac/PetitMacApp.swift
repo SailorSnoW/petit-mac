@@ -2,14 +2,33 @@ import AppKit
 import PetitMacCore
 import SwiftUI
 
+enum PetitMacSceneID {
+    static let mainWindow = "main"
+}
+
+@MainActor
+final class PetitMacAppDelegate: NSObject, NSApplicationDelegate {
+    var onWillTerminate: (() -> Void)?
+
+    func applicationWillTerminate(_ notification: Notification) {
+        onWillTerminate?()
+    }
+}
+
 @main
 struct PetitMacApp: App {
+    @NSApplicationDelegateAdaptor(PetitMacAppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @State private var viewModel = LauncherViewModel()
 
     var body: some Scene {
-        WindowGroup("Petit Mac") {
+        Window("Petit Mac", id: PetitMacSceneID.mainWindow) {
             MainWindowView(viewModel: viewModel)
                 .task {
+                    let model = viewModel
+                    appDelegate.onWillTerminate = { [weak model] in
+                        model?.prepareForTermination()
+                    }
                     NSApp.setActivationPolicy(.regular)
                     if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
                         window.isMovableByWindowBackground = true
@@ -22,6 +41,7 @@ struct PetitMacApp: App {
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("Options…") {
+                    focusMainWindow()
                     viewModel.isSettingsPopoverPresented.toggle()
                 }
                 .keyboardShortcut(",", modifiers: .command)
@@ -30,6 +50,7 @@ struct PetitMacApp: App {
             CommandGroup(after: .appInfo) {
                 Divider()
                 Button("Activity Logs…") {
+                    focusMainWindow()
                     viewModel.isLogsSheetPresented = true
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
@@ -68,5 +89,10 @@ struct PetitMacApp: App {
             Label("Petit Mac", systemImage: viewModel.menuBarSymbolName)
         }
         .menuBarExtraStyle(.window)
+    }
+
+    private func focusMainWindow() {
+        openWindow(id: PetitMacSceneID.mainWindow)
+        NSApp.activate(ignoringOtherApps: true)
     }
 }

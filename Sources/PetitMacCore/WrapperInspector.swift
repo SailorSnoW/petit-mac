@@ -1,10 +1,37 @@
 import Foundation
 
-public struct WrapperInspector: Sendable {
-    private let homeDirectory: URL
+public protocol WrapperInspecting: Sendable {
+    func inspectSystem() -> SystemStatus
+    func inspectWrapper(at wrapperURL: URL) -> WrapperInspection
+    func inspectManagedWrapper(wrapperName: String) -> WrapperInspection
+    func detectInstallerInDownloads(downloadsDirectory: URL?) -> URL?
+}
 
-    public init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
+extension WrapperInspecting {
+    public func inspectManagedWrapper(
+        wrapperName: String = LauncherConfiguration.defaultConfiguration.wrapperName
+    ) -> WrapperInspection {
+        inspectManagedWrapper(wrapperName: wrapperName)
+    }
+
+    public func detectInstallerInDownloads(
+        downloadsDirectory: URL? = nil
+    ) -> URL? {
+        detectInstallerInDownloads(downloadsDirectory: downloadsDirectory)
+    }
+}
+
+public struct WrapperInspector: WrapperInspecting {
+    private let homeDirectory: URL
+    private let preferredLauncherPath: String
+
+    public init(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        preferredLauncherPath: String = LauncherConfiguration.defaultConfiguration
+            .launcherExecutablePath
+    ) {
         self.homeDirectory = homeDirectory
+        self.preferredLauncherPath = preferredLauncherPath
     }
 
     public func inspectSystem() -> SystemStatus {
@@ -44,43 +71,22 @@ public struct WrapperInspector: Sendable {
                 hasPrefix: false,
                 hasVCRuntime: false,
                 hasHoYoPlay: false,
+                detectedLauncherPath: nil,
                 settings: nil
             )
         }
 
-        let contentsURL = wrapperURL.appendingPathComponent("Contents", isDirectory: true)
-        let sharedSupportURL = contentsURL.appendingPathComponent(
-            "SharedSupport",
-            isDirectory: true
-        )
-        let wineVersionURL =
-            sharedSupportURL
-            .appendingPathComponent("wine", isDirectory: true)
-            .appendingPathComponent("version")
-        let wineVersion = (try? String(contentsOf: wineVersionURL, encoding: .utf8))?
+        let paths = WrapperPaths(wrapperURL: wrapperURL)
+        let wineVersion = (try? String(contentsOf: paths.wineVersionURL, encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let prefixURL = sharedSupportURL.appendingPathComponent("prefix", isDirectory: true)
-        let driveCURL = prefixURL.appendingPathComponent("drive_c", isDirectory: true)
-        let hasPrefix = fileManager.fileExists(
-            atPath: prefixURL.appendingPathComponent("system.reg").path
-        )
-
-        let vcRuntimeURL =
-            driveCURL
-            .appendingPathComponent("windows", isDirectory: true)
-            .appendingPathComponent("system32", isDirectory: true)
-            .appendingPathComponent("vcruntime140.dll")
-        let hasVCRuntime = fileManager.fileExists(atPath: vcRuntimeURL.path)
-
-        let hoyoPlayLauncherURL =
-            driveCURL
-            .appendingPathComponent("Program Files", isDirectory: true)
-            .appendingPathComponent("HoYoPlay", isDirectory: true)
-            .appendingPathComponent("launcher.exe")
-        let hasHoYoPlay = fileManager.fileExists(atPath: hoyoPlayLauncherURL.path)
-
+        let hasPrefix = fileManager.fileExists(atPath: paths.systemRegistryURL.path)
+        let hasVCRuntime = fileManager.fileExists(atPath: paths.vcRuntimeDLLURL.path)
         let settings = try? WrapperPlistManager.readSettings(wrapperURL: wrapperURL)
+        let detectedLauncherPath = detectHoYoPlayLauncherPath(
+            paths: paths,
+            configuredProgramPath: settings?.programPath
+        )
 
         return WrapperInspection(
             wrapperURL: wrapperURL,
@@ -88,7 +94,8 @@ public struct WrapperInspector: Sendable {
             wineVersion: wineVersion?.isEmpty == false ? wineVersion : nil,
             hasPrefix: hasPrefix,
             hasVCRuntime: hasVCRuntime,
-            hasHoYoPlay: hasHoYoPlay,
+            hasHoYoPlay: detectedLauncherPath != nil,
+            detectedLauncherPath: detectedLauncherPath,
             settings: settings
         )
     }
@@ -135,5 +142,64 @@ public struct WrapperInspector: Sendable {
                     .contentModificationDate) ?? .distantPast
             return lhsDate < rhsDate
         }
+    }
+
+    private func detectHoYoPlayLauncherPath(
+        paths: WrapperPaths,
+        configuredProgramPath: String?
+    ) -> String? {
+        let fileManager = FileManager.default
+        var candidates: [String] = [
+            preferredLauncherPath,
+            "/Program Files/HoYoPlay/launcher.exe",
+            "/Program Files (x86)/HoYoPlay/launcher.exe",
+        ]
+
+        if let configuredProgramPath,
+            configuredProgramPath != "/nothing.exe",
+            configuredProgramPath.lowercased().hasSuffix(".exe")
+        {
+            candidates.append(configuredProgramPath)
+        }
+
+        var seen = Set<String>()
+        for candidate in candidates where seen.insert(candidate).inserted {
+            let fileURL = paths.driveCFileURL(relativeProgramPath: candidate)
+            if fileManager.fileExists(atPath: fileURL.path) {
+                return candidate
+            }
+        }
+
+        // Fallback shallow search in drive_c root and Program Files folders for custom install paths.
+        let searchRoots: [(url: URL, relativePrefix: String)] = [
+            (paths.driveCURL, ""),
+            (
+                paths.driveCURL.appendingPathComponent("Program Files", isDirectory: true),
+                "/Program Files"
+            ),
+            (
+                paths.driveCURL.appendingPathComponent("Program Files (x86)", isDirectory: true),
+                "/Program Files (x86)"
+            ),
+        ]
+        for root in searchRoots {
+            guard
+                let folders = try? fileManager.contentsOfDirectory(
+                    at: root.url,
+                    includingPropertiesForKeys: [.isDirectoryKey],
+                    options: [.skipsHiddenFiles]
+                )
+            else {
+                continue
+            }
+            for folder in folders where folder.lastPathComponent.lowercased().contains("hoyoplay") {
+                let candidateURL = folder.appendingPathComponent("launcher.exe")
+                if fileManager.fileExists(atPath: candidateURL.path) {
+                    return "\(root.relativePrefix)/\(folder.lastPathComponent)/launcher.exe"
+                }
+            }
+        }
+
+        return nil
     }
 }

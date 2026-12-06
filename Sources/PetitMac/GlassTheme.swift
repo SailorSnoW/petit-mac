@@ -5,7 +5,6 @@ enum PetitStyle {
     static let canvasMid = Color(hex: 0x13192B)
     static let canvasUpper = Color(hex: 0x1A223B)
     static let surface = Color(hex: 0x1A2136)
-    static let surfaceElevated = Color(hex: 0x202942)
     static let surfaceWell = Color(hex: 0x121726)
     static let surfaceTint = Color(hex: 0x26304D)
     static let border = Color(hex: 0x3D4970)
@@ -20,6 +19,23 @@ enum PetitStyle {
     static let meadowGreen = Color(hex: 0x72CA90)
     static let coral = Color(hex: 0xFF7B66)
     static let ctaInk = Color(hex: 0x241908)
+}
+
+extension LauncherStatusTone {
+    var color: Color {
+        switch self {
+        case .active, .ready:
+            PetitStyle.meadowGreen
+        case .progress:
+            PetitStyle.starGold
+        case .warning:
+            PetitStyle.starAmber
+        case .error:
+            PetitStyle.coral
+        case .neutral:
+            PetitStyle.starseaBlue
+        }
+    }
 }
 
 extension Color {
@@ -227,17 +243,23 @@ struct PetitPlanetEmblem: View {
         .frame(width: size, height: size)
         .accessibilityHidden(true)
         .onAppear {
-            guard isActive, !reduceMotion else { return }
+            updateGlowAnimation()
+        }
+        .onChange(of: isActive) { _, _ in
+            updateGlowAnimation()
+        }
+        .onChange(of: reduceMotion) { _, _ in
+            updateGlowAnimation()
+        }
+    }
+
+    private func updateGlowAnimation() {
+        if isActive, !reduceMotion {
             withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
                 isGlowing = true
             }
-        }
-        .onChange(of: isActive) { _, active in
-            if active, !reduceMotion {
-                withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
-                    isGlowing = true
-                }
-            } else {
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) {
                 isGlowing = false
             }
         }

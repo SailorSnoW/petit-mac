@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct CommandResult: Sendable, Equatable {
@@ -34,7 +35,11 @@ public protocol CommandRunning: Sendable {
 }
 
 public struct ProcessCommandRunner: CommandRunning {
-    public init() {}
+    private let maxRetainedLines: Int
+
+    public init(maxRetainedLines: Int = 200) {
+        self.maxRetainedLines = max(1, maxRetainedLines)
+    }
 
     public func run(
         executableURL: URL,
@@ -53,8 +58,13 @@ public struct ProcessCommandRunner: CommandRunning {
         process.standardOutput = pipe
         process.standardError = pipe
 
-        let lineBuffer = LineAccumulator(onLine: onOutputLine)
+        let lineBuffer = LineAccumulator(
+            maxRetainedLines: maxRetainedLines,
+            onLine: onOutputLine
+        )
         let readHandle = pipe.fileHandleForReading
+        let writeHandle = pipe.fileHandleForWriting
+        let state = ProcessRunState(process: process)
 
         readHandle.readabilityHandler = { handle in
             let data = handle.availableData
@@ -69,41 +79,126 @@ public struct ProcessCommandRunner: CommandRunning {
             try await withCheckedThrowingContinuation { continuation in
                 process.terminationHandler = { terminatedProcess in
                     readHandle.readabilityHandler = nil
-                    let remaining = readHandle.readDataToEndOfFile()
+                    let remaining = Self.drainBufferedPipeData(from: readHandle)
                     if !remaining.isEmpty {
                         lineBuffer.append(remaining)
                     }
+                    try? readHandle.close()
                     let combinedOutput = lineBuffer.finish()
-                    continuation.resume(
-                        returning: CommandResult(
-                            exitCode: terminatedProcess.terminationStatus,
-                            output: combinedOutput
+
+                    if state.consumeWasCancelled() {
+                        continuation.resume(throwing: CancellationError())
+                    } else {
+                        continuation.resume(
+                            returning: CommandResult(
+                                exitCode: terminatedProcess.terminationStatus,
+                                output: combinedOutput
+                            )
                         )
-                    )
+                    }
+                }
+
+                guard state.markStartingIfNotCancelled() else {
+                    readHandle.readabilityHandler = nil
+                    try? readHandle.close()
+                    try? writeHandle.close()
+                    continuation.resume(throwing: CancellationError())
+                    return
                 }
 
                 do {
                     try process.run()
+                    try? writeHandle.close()
+                    state.markStartedAndTerminateIfCancelled()
                 } catch {
                     readHandle.readabilityHandler = nil
+                    try? readHandle.close()
+                    try? writeHandle.close()
                     continuation.resume(throwing: error)
                 }
             }
         } onCancel: {
-            if process.isRunning {
-                process.terminate()
+            state.cancel()
+        }
+    }
+
+    /// Drains any bytes already buffered in the kernel pipe without blocking on EOF
+    /// (which would deadlock if a detached child process such as wineserver inherited the FD).
+    private static func drainBufferedPipeData(from handle: FileHandle) -> Data {
+        let fd = handle.fileDescriptor
+        guard fd >= 0 else { return Data() }
+
+        var collected = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+
+        while true {
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&pfd, 1, 0)
+            guard ready > 0, (pfd.revents & Int16(POLLIN)) != 0 else {
+                break
+            }
+            let bytesRead = Darwin.read(fd, &buffer, buffer.count)
+            if bytesRead > 0 {
+                collected.append(contentsOf: buffer[0..<bytesRead])
+            } else {
+                break
             }
         }
+
+        return collected
+    }
+}
+
+private final class ProcessRunState: @unchecked Sendable {
+    private let lock = NSLock()
+    private let process: Process
+    private var isCancelled = false
+    private var isStarted = false
+
+    init(process: Process) {
+        self.process = process
+    }
+
+    func markStartingIfNotCancelled() -> Bool {
+        lock.withLock {
+            !isCancelled
+        }
+    }
+
+    func markStartedAndTerminateIfCancelled() {
+        let shouldTerminate = lock.withLock {
+            isStarted = true
+            return isCancelled
+        }
+        if shouldTerminate && process.isRunning {
+            process.terminate()
+        }
+    }
+
+    func cancel() {
+        let shouldTerminate = lock.withLock {
+            isCancelled = true
+            return isStarted
+        }
+        if shouldTerminate && process.isRunning {
+            process.terminate()
+        }
+    }
+
+    func consumeWasCancelled() -> Bool {
+        lock.withLock { isCancelled }
     }
 }
 
 private final class LineAccumulator: @unchecked Sendable {
     private let lock = NSLock()
+    private let maxRetainedLines: Int
     private var pending = Data()
-    private var allLines: [String] = []
+    private var retainedLines: [String] = []
     private let onLine: (@Sendable (String) -> Void)?
 
-    init(onLine: (@Sendable (String) -> Void)?) {
+    init(maxRetainedLines: Int, onLine: (@Sendable (String) -> Void)?) {
+        self.maxRetainedLines = maxRetainedLines
         self.onLine = onLine
     }
 
@@ -114,11 +209,10 @@ private final class LineAccumulator: @unchecked Sendable {
             while let newlineIndex = pending.firstIndex(of: 0x0A) {
                 let slice = pending.prefix(upTo: newlineIndex)
                 pending.removeSubrange(...newlineIndex)
-                if let text = String(data: slice, encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines),
-                    !text.isEmpty
-                {
-                    allLines.append(text)
+                let text = String(decoding: slice, as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    appendRetainedLocked(text)
                     newLines.append(text)
                 }
             }
@@ -135,11 +229,11 @@ private final class LineAccumulator: @unchecked Sendable {
     func finish() -> String {
         let trailing: String? = lock.withLock {
             guard !pending.isEmpty else { return nil }
-            let text = String(data: pending, encoding: .utf8)?
+            let text = String(decoding: pending, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             pending.removeAll()
-            if let text, !text.isEmpty {
-                allLines.append(text)
+            if !text.isEmpty {
+                appendRetainedLocked(text)
                 return text
             }
             return nil
@@ -150,7 +244,14 @@ private final class LineAccumulator: @unchecked Sendable {
         }
 
         return lock.withLock {
-            allLines.joined(separator: "\n")
+            retainedLines.joined(separator: "\n")
+        }
+    }
+
+    private func appendRetainedLocked(_ line: String) {
+        retainedLines.append(line)
+        if retainedLines.count > maxRetainedLines {
+            retainedLines.removeFirst(retainedLines.count - maxRetainedLines)
         }
     }
 }

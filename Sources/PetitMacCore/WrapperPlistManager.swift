@@ -16,9 +16,7 @@ public enum WrapperPlistError: LocalizedError {
 
 public enum WrapperPlistManager {
     public static func infoPlistURL(for wrapperURL: URL) -> URL {
-        wrapperURL
-            .appendingPathComponent("Contents", isDirectory: true)
-            .appendingPathComponent("Info.plist")
+        WrapperPaths(wrapperURL: wrapperURL).infoPlistURL
     }
 
     public static func readSettings(wrapperURL: URL) throws -> WrapperSettings {
@@ -30,9 +28,7 @@ public enum WrapperPlistManager {
             bundleIdentifier: dict["CFBundleIdentifier"] as? String ?? "dev.petitmac.PetitPlanet",
             programPath: dict["Program Name and Path"] as? String ?? "/nothing.exe",
             enableMetalHUD: boolValue(dict["METAL_HUD"], default: false),
-            enableMSync: boolValue(dict["WINEMSYNC"], default: true),
-            enableD3DMetal: boolValue(dict["D3DMETAL"], default: false),
-            enableDXVK: boolValue(dict["DXVK"], default: false)
+            enableMSync: boolValue(dict["WINEMSYNC"], default: true)
         )
     }
 
@@ -49,8 +45,9 @@ public enum WrapperPlistManager {
         dict["METAL_HUD"] = settings.enableMetalHUD ? 1 : 0
         dict["WINEMSYNC"] = settings.enableMSync ? 1 : 0
         dict["WINEESYNC"] = 1
-        dict["D3DMETAL"] = settings.enableD3DMetal ? 1 : 0
-        dict["DXVK"] = settings.enableDXVK ? 1 : 0
+        // Petit Planet runs natively on DXMT; D3DMetal and DXVK remain strictly disabled.
+        dict["D3DMETAL"] = 0
+        dict["DXVK"] = 0
         dict["Winetricks silent"] = 1
 
         let data = try PropertyListSerialization.data(

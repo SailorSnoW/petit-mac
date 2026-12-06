@@ -1,6 +1,6 @@
 import Foundation
 
-public enum DownloadError: LocalizedError {
+public enum DownloadError: LocalizedError, Equatable {
     case invalidHTTPResponse(statusCode: Int)
     case invalidWindowsExecutable
     case cancelled
@@ -45,9 +45,12 @@ public final class URLSessionArtifactDownloader: ArtifactDownloading, @unchecked
         to destinationURL: URL,
         onProgress: @escaping @Sendable (DownloadProgress) -> Void
     ) async throws -> URL {
+        try Task.checkCancellation()
         let fileManager = FileManager.default
-        let directory = destinationURL.deletingLastPathComponent()
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(
+            at: destinationURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
 
         if fileManager.fileExists(atPath: destinationURL.path) {
             if (try? ChecksumVerifier.verify(
@@ -66,29 +69,13 @@ public final class URLSessionArtifactDownloader: ArtifactDownloading, @unchecked
             try? fileManager.removeItem(at: destinationURL)
         }
 
-        let coordinator = DownloadCoordinator(
-            destinationURL: destinationURL,
+        try await performDownload(
+            from: artifact.url,
+            to: destinationURL,
             expectedTotalBytes: artifact.expectedByteCount,
+            configuration: .default,
             onProgress: onProgress
         )
-
-        let session = URLSession(
-            configuration: .default,
-            delegate: coordinator,
-            delegateQueue: nil
-        )
-        defer { session.finishTasksAndInvalidate() }
-
-        let task = session.downloadTask(with: artifact.url)
-
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                coordinator.start(continuation: continuation)
-                task.resume()
-            }
-        } onCancel: {
-            task.cancel()
-        }
 
         try ChecksumVerifier.verify(fileURL: destinationURL, expectedSHA256: artifact.sha256)
         return destinationURL
@@ -100,21 +87,47 @@ public final class URLSessionArtifactDownloader: ArtifactDownloading, @unchecked
         expectedByteCount: Int64 = 230_000_000,
         onProgress: @escaping @Sendable (DownloadProgress) -> Void
     ) async throws -> URL {
+        try Task.checkCancellation()
         let fileManager = FileManager.default
-        let directory = destinationURL.deletingLastPathComponent()
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(
+            at: destinationURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
         if fileManager.fileExists(atPath: destinationURL.path) {
             try? fileManager.removeItem(at: destinationURL)
         }
 
+        try await performDownload(
+            from: url,
+            to: destinationURL,
+            expectedTotalBytes: expectedByteCount,
+            configuration: .ephemeral,
+            onProgress: onProgress
+        )
+
+        guard ExecutableValidator.isValidWindowsExecutable(at: destinationURL) else {
+            try? fileManager.removeItem(at: destinationURL)
+            throw DownloadError.invalidWindowsExecutable
+        }
+
+        return destinationURL
+    }
+
+    private func performDownload(
+        from url: URL,
+        to destinationURL: URL,
+        expectedTotalBytes: Int64,
+        configuration: URLSessionConfiguration,
+        onProgress: @escaping @Sendable (DownloadProgress) -> Void
+    ) async throws {
         let coordinator = DownloadCoordinator(
             destinationURL: destinationURL,
-            expectedTotalBytes: expectedByteCount,
+            expectedTotalBytes: expectedTotalBytes,
             onProgress: onProgress
         )
 
         let session = URLSession(
-            configuration: .ephemeral,
+            configuration: configuration,
             delegate: coordinator,
             delegateQueue: nil
         )
@@ -124,22 +137,11 @@ public final class URLSessionArtifactDownloader: ArtifactDownloading, @unchecked
 
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                coordinator.start(continuation: continuation)
-                task.resume()
+                coordinator.start(task: task, continuation: continuation)
             }
         } onCancel: {
-            task.cancel()
+            coordinator.cancel(task: task)
         }
-
-        let handle = try FileHandle(forReadingFrom: destinationURL)
-        defer { try? handle.close() }
-        let header = try handle.read(upToCount: 2) ?? Data()
-        guard header.count == 2, header[0] == 0x4D, header[1] == 0x5A else {
-            try? fileManager.removeItem(at: destinationURL)
-            throw DownloadError.invalidWindowsExecutable
-        }
-
-        return destinationURL
     }
 }
 
@@ -150,6 +152,8 @@ private final class DownloadCoordinator: NSObject, URLSessionDownloadDelegate, @
 
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Void, Error>?
+    private var completionResult: Result<Void, Error>?
+    private var isCancelled = false
     private var startedAt = Date()
     private var lastReportedAt = Date.distantPast
     private var moveError: Error?
@@ -164,12 +168,39 @@ private final class DownloadCoordinator: NSObject, URLSessionDownloadDelegate, @
         self.onProgress = onProgress
     }
 
-    func start(continuation: CheckedContinuation<Void, Error>) {
-        lock.withLock {
+    func start(task: URLSessionDownloadTask, continuation: CheckedContinuation<Void, Error>) {
+        enum StartAction {
+            case resumeTask
+            case completeImmediately(Result<Void, Error>)
+        }
+
+        let action: StartAction = lock.withLock {
+            if let existing = completionResult {
+                return .completeImmediately(existing)
+            }
+            if isCancelled {
+                completionResult = .failure(DownloadError.cancelled)
+                return .completeImmediately(.failure(DownloadError.cancelled))
+            }
             self.continuation = continuation
             self.startedAt = Date()
             self.lastReportedAt = .distantPast
+            return .resumeTask
         }
+
+        switch action {
+        case .resumeTask:
+            task.resume()
+        case .completeImmediately(let result):
+            continuation.resume(with: result)
+        }
+    }
+
+    func cancel(task: URLSessionDownloadTask) {
+        lock.withLock {
+            isCancelled = true
+        }
+        task.cancel()
     }
 
     func urlSession(
@@ -179,6 +210,20 @@ private final class DownloadCoordinator: NSObject, URLSessionDownloadDelegate, @
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
+        if let httpResponse = downloadTask.response as? HTTPURLResponse,
+            !(200...299).contains(httpResponse.statusCode)
+        {
+            lock.withLock {
+                if moveError == nil {
+                    moveError = DownloadError.invalidHTTPResponse(
+                        statusCode: httpResponse.statusCode
+                    )
+                }
+            }
+            downloadTask.cancel()
+            return
+        }
+
         let now = Date()
         let shouldEmit: (Bool, Double) = lock.withLock {
             let elapsedSinceReport = now.timeIntervalSince(lastReportedAt)
@@ -237,25 +282,28 @@ private final class DownloadCoordinator: NSObject, URLSessionDownloadDelegate, @
         task: URLSessionTask,
         didCompleteWithError error: Error?
     ) {
-        let (cont, storedMoveError): (CheckedContinuation<Void, Error>?, Error?) = lock.withLock {
-            let current = continuation
-            continuation = nil
-            return (current, moveError)
-        }
+        let (cont, result): (CheckedContinuation<Void, Error>?, Result<Void, Error>) =
+            lock.withLock {
+                let resolved: Result<Void, Error>
+                if let storedMoveError = moveError {
+                    resolved = .failure(storedMoveError)
+                } else if let error {
+                    let nsError = error as NSError
+                    if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+                        resolved = .failure(DownloadError.cancelled)
+                    } else {
+                        resolved = .failure(error)
+                    }
+                } else {
+                    resolved = .success(())
+                }
 
-        guard let cont else { return }
-
-        if let error {
-            let nsError = error as NSError
-            if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
-                cont.resume(throwing: DownloadError.cancelled)
-            } else {
-                cont.resume(throwing: error)
+                completionResult = resolved
+                let current = continuation
+                continuation = nil
+                return (current, resolved)
             }
-        } else if let storedMoveError {
-            cont.resume(throwing: storedMoveError)
-        } else {
-            cont.resume(returning: ())
-        }
+
+        cont?.resume(with: result)
     }
 }
