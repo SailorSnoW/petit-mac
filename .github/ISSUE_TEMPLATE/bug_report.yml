@@ -1,0 +1,71 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Petit Mac
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report an issue! Please fill out the details below so we can reproduce and fix it.
+        > Do not attach game files, proprietary installers, or personal account credentials.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: A clear and concise description of what went wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: How can we reproduce this behavior?
+      placeholder: |
+        1. Open Petit Mac
+        2. Click '...'
+        3. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS Version
+      placeholder: "e.g. macOS 15.3 / macOS 26.0"
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Mac Model / Apple Silicon Chip
+      placeholder: "e.g. MacBook Pro M3 Pro, 18 GB RAM"
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: Petit Mac Version or Commit
+      placeholder: "e.g. v0.1.0 or commit hash"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs
+      description: Paste any relevant launcher or Sikarugir logs (redact personal paths or tokens if needed).
+      render: shell
+    validations:
+      required: false
