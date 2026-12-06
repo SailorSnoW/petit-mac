@@ -1,5 +1,7 @@
 # Petit Mac
 
+**If you encounter any issue or would like to request a new feature, please [open an issue](../../issues).**
+
 Unofficial, open-source native macOS launcher to install and play **Petit Planet** on Apple Silicon Macs without using the Terminal.
 
 > **Disclaimer**: Unofficial community project — not affiliated with HoYoverse / Cognosphere. No game files, proprietary installers, or Apple binaries (`D3DMetal`) are hosted or redistributed here.
