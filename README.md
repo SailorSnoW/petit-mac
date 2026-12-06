@@ -1,29 +1,24 @@
 # Petit Mac
 
-Unofficial, open-source native macOS launcher to set up and play **Petit Planet** on Apple Silicon Macs without touching the Terminal.
+Unofficial, open-source native macOS launcher to install and play **Petit Planet** on Apple Silicon Macs without using the Terminal.
 
-> **Disclaimer**: Unofficial community project — not affiliated with HoYoverse / Cognosphere. No game files, proprietary installers, or Apple binaries (`D3DMetal`) are hosted or redistributed in this repository.
+> **Disclaimer**: Unofficial community project — not affiliated with HoYoverse / Cognosphere. No game files, proprietary installers, or Apple binaries (`D3DMetal`) are hosted or redistributed here.
 
-## Stack
+## Requirements & Stack
 
-- **Native macOS**: Swift 6 + SwiftUI (targeting macOS 14.6+ / Apple Silicon)
-- **Windows runtime**: on-the-fly orchestration of official **Sikarugir** releases (Wine 11 + **DXMT** + **MSync**, no `D3DMetal`, no client modification) + official **HoYoPlay** installer
-- **Dev environment**: Nix Flake (`lefthook`, `cocogitto`, `nixfmt`, `create-dmg`) + `direnv` + Xcode toolchain (`swift`, `swift format`)
-- **Quality**: local Git hooks (`lefthook` + Conventional Commits without LLM co-authors) + GitHub Actions CI
+- **macOS 14.6+** on Apple Silicon (Rosetta 2 guided setup)
+- **Swift 6 + SwiftUI** orchestrating official **Sikarugir** releases (Wine 11 + **DXMT** + **MSync**, unmodified **HoYoPlay**)
+- **Dev shell**: Nix Flake + `direnv` + Xcode toolchain (`swift`, `swift format`)
 
 ## Quick Start
 
 ```sh
 direnv allow
-swift build
 swift test
-
-# Build and launch the macOS .app bundle
-sh scripts/bundle-app.sh debug
-open dist/PetitMac.app
+sh scripts/bundle-app.sh debug && open dist/PetitMac.app
 ```
 
-## Local Checks
+## Checks
 
 ```sh
 swift format lint --strict --recursive Sources Tests Package.swift
@@ -31,10 +26,8 @@ swift test
 nixfmt --check flake.nix
 ```
 
-## Conventions
-
-See [AGENTS.md](./AGENTS.md) for legal, architecture, style, language, and commit guidelines.
+See [AGENTS.md](./AGENTS.md) for contributor, legal, and commit conventions.
 
 ## License
 
-Licensed under the **GNU GPL v3.0 or later** ([LICENSE](./LICENSE)), compatible with upstream open-source components (Wine `LGPL-2.1`, DXMT `LGPL-2.1+`, Sikarugir `LGPL-2.1`). *Petit Planet* and *HoYoPlay* remain the exclusive property of HoYoverse / Cognosphere.
+**GNU GPL v3.0 or later** ([LICENSE](./LICENSE)), compatible with Wine (`LGPL-2.1`), DXMT (`LGPL-2.1+`), and Sikarugir (`LGPL-2.1`). _Petit Planet_ and _HoYoPlay_ are the property of HoYoverse / Cognosphere.
