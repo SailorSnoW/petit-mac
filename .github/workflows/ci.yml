@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Build, Lint & Test
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check Swift formatting
+        run: swift format lint --strict --recursive Sources Tests Package.swift
+
+      - name: Build
+        run: swift build
+
+      - name: Run unit tests
+        run: swift test
+
+  commit-lint:
+    name: Commit Messages
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate PR commit messages
+        run: |
+          for sha in $(git rev-list "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"); do
+            tmp_file="$(mktemp)"
+            git log -1 --pretty=%B "$sha" > "$tmp_file"
+            sh scripts/check-commit-msg.sh "$tmp_file"
+            rm -f "$tmp_file"
+          done

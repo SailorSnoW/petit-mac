@@ -1,0 +1,14 @@
+pre-commit:
+  parallel: true
+  commands:
+    swift-format:
+      glob: "*.swift"
+      run: swift format lint --strict {staged_files}
+    nixfmt:
+      glob: "*.nix"
+      run: nixfmt --check {staged_files}
+
+commit-msg:
+  commands:
+    conventional-commit:
+      run: sh scripts/check-commit-msg.sh {1}
