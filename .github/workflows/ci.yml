@@ -13,11 +13,14 @@ concurrency:
 jobs:
   macos:
     name: Build, Lint & Test
-    runs-on: macos-15
+    runs-on: macos-26
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Print Swift toolchain version
+        run: swift --version
 
       - name: Check Swift formatting
         run: swift format lint --strict --recursive Sources Tests Package.swift
