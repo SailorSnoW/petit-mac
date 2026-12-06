@@ -4,14 +4,10 @@ struct MenuBarStatusView: View {
     @Bindable var viewModel: LauncherViewModel
 
     var body: some View {
-        let palette = viewModel.theme.palette
-
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: viewModel.menuBarSymbolName)
-                    .font(.title3)
-                    .foregroundStyle(palette.starGold)
-
+                    .foregroundStyle(PetitStyle.starGold)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Petit Mac")
                         .font(.system(.headline, design: .rounded, weight: .bold))
@@ -20,20 +16,16 @@ struct MenuBarStatusView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(viewModel.overallPercentText)
-                    .font(.caption.monospacedDigit().weight(.bold))
-                    .foregroundStyle(palette.starAmber)
+                if viewModel.isBusy || !viewModel.isReadyToPlay {
+                    Text(viewModel.overallPercentText)
+                        .font(.caption.monospacedDigit().weight(.bold))
+                        .foregroundStyle(PetitStyle.starGold)
+                }
             }
 
-            if viewModel.isWorking || !viewModel.isReadyToPlay {
-                VStack(alignment: .leading, spacing: 4) {
-                    ProgressView(value: viewModel.overallProgress)
-                        .tint(palette.starGold)
-                    Text(viewModel.subheadlineStatus)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
+            if viewModel.isBusy {
+                ProgressView(value: viewModel.overallProgress)
+                    .tint(PetitStyle.starGold)
             }
 
             Divider()
@@ -47,26 +39,27 @@ struct MenuBarStatusView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .adaptiveGlassProminentButton()
-                    .tint(palette.coral)
+                    .tint(PetitStyle.coral)
                 } else if viewModel.isReadyToPlay {
                     Button {
                         viewModel.launchGame()
                     } label: {
-                        Label("Jouer", systemImage: "play.fill")
+                        Label("Lancer", systemImage: "play.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .adaptiveGlassProminentButton()
-                    .tint(palette.starGold)
+                    .tint(PetitStyle.starGold)
+                    .disabled(viewModel.isBusy)
                 } else {
                     Button {
                         viewModel.startAutomatedSetup()
                     } label: {
-                        Label("Installer", systemImage: "sparkles")
+                        Label("Installer", systemImage: "arrow.down.circle.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .adaptiveGlassProminentButton()
-                    .tint(palette.starGold)
-                    .disabled(viewModel.isWorking)
+                    .tint(PetitStyle.starGold)
+                    .disabled(viewModel.isBusy)
                 }
 
                 Button {
@@ -75,12 +68,12 @@ struct MenuBarStatusView: View {
                     Image(systemName: "macwindow")
                 }
                 .adaptiveGlassButton()
-                .help("Ouvrir Petit Mac")
+                .help("Ouvrir la fenêtre")
             }
 
             Divider()
 
-            Button("Quitter Petit Mac") {
+            Button("Quitter") {
                 NSApp.terminate(nil)
             }
             .buttonStyle(.plain)
@@ -88,7 +81,7 @@ struct MenuBarStatusView: View {
             .foregroundStyle(.secondary)
         }
         .padding(14)
-        .frame(width: 280)
-        .preferredColorScheme(viewModel.theme.colorScheme)
+        .frame(width: 260)
+        .preferredColorScheme(.dark)
     }
 }

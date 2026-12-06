@@ -6,23 +6,20 @@ import PetitMacCore
 @MainActor
 @Observable
 final class LauncherViewModel {
-    private static let themeDefaultsKey = "dev.petitmac.selectedTheme"
-
-    var theme: LauncherTheme {
-        didSet {
-            UserDefaults.standard.set(theme.rawValue, forKey: Self.themeDefaultsKey)
-        }
-    }
-
     var systemStatus: SystemStatus
     var wrapperInspection: WrapperInspection
     var steps: [SetupStepState]
     var logs: [LogEntry] = []
     var detectedInstallerURL: URL?
-    var activeDownload: DownloadProgress?
 
     var isWorking = false
     var isGameRunning = false
+    var isCheckingUpdates = false
+    var isUpdatingEngine = false
+    var updateProgress: Double = 0
+    var updateStatusText: String?
+    var availableEngineUpdate: UpstreamArtifact?
+
     var isLogsSheetPresented = false
     var isSettingsPopoverPresented = false
     var isFileImporterPresented = false
@@ -33,17 +30,13 @@ final class LauncherViewModel {
 
     private let inspector = WrapperInspector()
     private let orchestrator = SetupOrchestrator()
+    private let updateChecker = ReleaseUpdateChecker()
     private var activeTask: Task<Void, Never>?
     private var gameTask: Task<Void, Never>?
 
     init() {
-        let savedRaw = UserDefaults.standard.string(forKey: Self.themeDefaultsKey)
-        self.theme = savedRaw.flatMap(LauncherTheme.init(rawValue:)) ?? .starseaNight
-
-        let initialSystem = inspector.inspectSystem()
-        let initialWrapper = inspector.discoverPreferredWrapper()
-        self.systemStatus = initialSystem
-        self.wrapperInspection = initialWrapper
+        self.systemStatus = inspector.inspectSystem()
+        self.wrapperInspection = inspector.discoverPreferredWrapper()
         self.steps = SetupStepID.allCases.map { SetupStepState(id: $0) }
         self.detectedInstallerURL = inspector.detectInstallerInDownloads()
         syncSettingsFromInspection()
@@ -51,7 +44,10 @@ final class LauncherViewModel {
     }
 
     var overallProgress: Double {
-        SetupStepState.computeOverallProgress(for: steps)
+        if isUpdatingEngine {
+            return updateProgress
+        }
+        return SetupStepState.computeOverallProgress(for: steps)
     }
 
     var overallPercentText: String {
@@ -60,6 +56,10 @@ final class LauncherViewModel {
 
     var isReadyToPlay: Bool {
         wrapperInspection.isReadyToLaunch
+    }
+
+    var isBusy: Bool {
+        isWorking || isUpdatingEngine
     }
 
     var activeStep: SetupStepState? {
@@ -73,20 +73,26 @@ final class LauncherViewModel {
 
     var headlineStatus: String {
         if isGameRunning {
-            return "Petit Planet en cours"
+            return "En jeu"
+        }
+        if isUpdatingEngine {
+            return "Mise à jour du moteur"
         }
         if let active = activeStep {
             return active.id.title
         }
         if isReadyToPlay {
-            return "Prêt à explorer ta planète"
+            return "Prêt à jouer"
         }
-        return "Prêt pour l'installation"
+        return "Prêt à installer"
     }
 
     var subheadlineStatus: String {
         if isGameRunning {
-            return "Wine 11 · DXMT · MSync actif"
+            return "Wine 11 · DXMT · MSync"
+        }
+        if isUpdatingEngine, let text = updateStatusText {
+            return text
         }
         if let active = activeStep {
             switch active.status {
@@ -103,20 +109,17 @@ final class LauncherViewModel {
         if isReadyToPlay {
             return wrapperInspection.wineVersion ?? "Wine 11 · DXMT · MSync"
         }
-        return "Installation guidée en un clic, sans Terminal ni patch"
+        return "Configuration automatique Wine 11 + DXMT"
     }
 
     var menuBarSymbolName: String {
         if isGameRunning {
             return "play.circle.fill"
         }
-        if isWorking {
+        if isBusy {
             return "arrow.down.circle.fill"
         }
-        if isReadyToPlay {
-            return "sparkles"
-        }
-        return "sparkle.magnifyingglass"
+        return "sparkles"
     }
 
     var hasSikarugirWrapper: Bool {
@@ -128,50 +131,120 @@ final class LauncherViewModel {
             == LauncherConfiguration.sikarugirWrapperURL().standardizedFileURL
     }
 
-    func toggleTheme() {
-        theme = theme == .starseaNight ? .solarJournal : .starseaNight
-    }
-
     func refreshState() {
         systemStatus = inspector.inspectSystem()
         wrapperInspection = inspector.inspectWrapper(at: wrapperInspection.wrapperURL)
         detectedInstallerURL = inspector.detectInstallerInDownloads()
         syncSettingsFromInspection()
-        if !isWorking {
+        if !isBusy {
             syncStepsFromInspection()
         }
     }
 
     func switchWrapperTarget(useManaged: Bool) {
-        guard !isWorking && !isGameRunning else { return }
+        guard !isBusy && !isGameRunning else { return }
         let targetURL =
             useManaged
             ? LauncherConfiguration.managedWrapperURL()
             : LauncherConfiguration.sikarugirWrapperURL()
         wrapperInspection = inspector.inspectWrapper(at: targetURL)
+        availableEngineUpdate = nil
         syncSettingsFromInspection()
         syncStepsFromInspection()
         appendLog(.info, "Wrapper sélectionné : \(targetURL.path)")
     }
 
     func resetManagedInstallation() {
-        guard !isWorking && !isGameRunning else { return }
+        guard !isBusy && !isGameRunning else { return }
         let managedURL = LauncherConfiguration.managedWrapperURL()
         let cacheURL = LauncherConfiguration.cacheDirectoryURL()
         try? FileManager.default.removeItem(at: managedURL)
         try? FileManager.default.removeItem(at: cacheURL)
         wrapperInspection = inspector.inspectWrapper(at: managedURL)
+        availableEngineUpdate = nil
         errorBanner = nil
-        activeDownload = nil
         syncSettingsFromInspection()
         syncStepsFromInspection()
         appendLog(.info, "Installation et cache PetitMac réinitialisés.")
     }
 
-    func startAutomatedSetup(forceRebuild: Bool = false) {
-        guard !isWorking else { return }
+    func checkForUpdates() {
+        guard isReadyToPlay, !isCheckingUpdates, !isBusy else { return }
+        isCheckingUpdates = true
+        let installedVersion = wrapperInspection.wineVersion
+        let checker = self.updateChecker
+
+        Task {
+            do {
+                let result = try await checker.checkForEngineUpdate(
+                    installedWineVersion: installedVersion
+                )
+                availableEngineUpdate = result.isUpdateAvailable ? result.latestArtifact : nil
+                isCheckingUpdates = false
+                if result.isUpdateAvailable {
+                    appendLog(
+                        .info,
+                        "Mise à jour moteur disponible : \(result.latestArtifact.name)"
+                    )
+                } else {
+                    appendLog(
+                        .info,
+                        "Moteur à jour (\(result.latestArtifact.version))."
+                    )
+                }
+            } catch {
+                isCheckingUpdates = false
+                appendLog(.warning, "Vérification des mises à jour : \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func installEngineUpdate() {
+        guard let artifact = availableEngineUpdate, !isBusy, !isGameRunning else { return }
         errorBanner = nil
-        activeDownload = nil
+        isUpdatingEngine = true
+        updateProgress = 0
+        updateStatusText = "Préparation de la mise à jour…"
+
+        let targetURL = wrapperInspection.wrapperURL
+        let orchestrator = self.orchestrator
+        let onLog = makeLogHandler()
+        let onProgress: @Sendable (Double, String) -> Void = { [weak self] progress, detail in
+            Task { @MainActor in
+                self?.updateProgress = progress
+                self?.updateStatusText = detail
+            }
+        }
+
+        activeTask = Task {
+            do {
+                let updated = try await orchestrator.updateEngine(
+                    to: artifact,
+                    in: targetURL,
+                    onProgress: onProgress,
+                    onLog: onLog
+                )
+                wrapperInspection = updated
+                availableEngineUpdate = nil
+                isUpdatingEngine = false
+                updateStatusText = nil
+                syncStepsFromInspection()
+            } catch is CancellationError {
+                isUpdatingEngine = false
+                updateStatusText = nil
+                appendLog(.warning, "Mise à jour annulée.")
+            } catch {
+                isUpdatingEngine = false
+                updateStatusText = nil
+                errorBanner = error.localizedDescription
+                appendLog(.error, error.localizedDescription)
+            }
+        }
+    }
+
+    func startAutomatedSetup(forceRebuild: Bool = false) {
+        guard !isBusy else { return }
+        errorBanner = nil
         isWorking = true
 
         let targetURL =
@@ -196,7 +269,6 @@ final class LauncherViewModel {
                 wrapperInspection = result
                 detectedInstallerURL = inspector.detectInstallerInDownloads()
                 syncSettingsFromInspection()
-                activeDownload = nil
                 isWorking = false
 
                 if !result.hasHoYoPlay, let installer = detectedInstallerURL {
@@ -206,26 +278,23 @@ final class LauncherViewModel {
                     )
                 }
             } catch is CancellationError {
-                appendLog(.warning, "Installation annulée par l'utilisateur.")
-                activeDownload = nil
+                appendLog(.warning, "Installation annulée.")
                 isWorking = false
                 refreshState()
             } catch let error as DownloadError where error.isCancelled {
-                appendLog(.warning, "Téléchargement annulé par l'utilisateur.")
-                activeDownload = nil
+                appendLog(.warning, "Téléchargement annulé.")
                 isWorking = false
                 refreshState()
             } catch {
                 errorBanner = error.localizedDescription
                 appendLog(.error, error.localizedDescription)
-                activeDownload = nil
                 isWorking = false
             }
         }
     }
 
     func installRosetta() {
-        guard !isWorking else { return }
+        guard !isBusy else { return }
         errorBanner = nil
         isWorking = true
         updateStep(
@@ -250,7 +319,7 @@ final class LauncherViewModel {
     }
 
     func runHoYoPlayInstaller(installerURL: URL) {
-        guard !isWorking else { return }
+        guard !isBusy else { return }
         errorBanner = nil
         isWorking = true
 
@@ -281,7 +350,7 @@ final class LauncherViewModel {
     }
 
     func launchGame() {
-        guard isReadyToPlay, !isGameRunning, !isWorking else { return }
+        guard isReadyToPlay, !isGameRunning, !isBusy else { return }
         errorBanner = nil
         isGameRunning = true
 
@@ -293,7 +362,7 @@ final class LauncherViewModel {
             do {
                 try await orchestrator.launchGame(at: targetURL, onLog: onLog)
                 isGameRunning = false
-                appendLog(.info, "Session Petit Planet terminée proprement.")
+                appendLog(.info, "Session terminée proprement.")
             } catch {
                 isGameRunning = false
                 errorBanner = error.localizedDescription
@@ -322,7 +391,7 @@ final class LauncherViewModel {
         enableMetalHUD = enabled
         persistCurrentSettings(
             logMessage: enabled
-                ? "Metal Performance HUD activé (au prochain lancement)."
+                ? "Metal Performance HUD activé."
                 : "Metal Performance HUD désactivé."
         )
     }
@@ -330,7 +399,7 @@ final class LauncherViewModel {
     func updateMSync(_ enabled: Bool) {
         enableMSync = enabled
         persistCurrentSettings(
-            logMessage: enabled ? "MSync activé." : "MSync désactivé (ESync utilisé)."
+            logMessage: enabled ? "MSync activé." : "MSync désactivé."
         )
     }
 
@@ -399,11 +468,7 @@ final class LauncherViewModel {
                     self?.updateStep(stepID, status: status)
                 }
             },
-            onDownloadProgress: { [weak self] _, progress in
-                Task { @MainActor in
-                    self?.activeDownload = progress
-                }
-            },
+            onDownloadProgress: { _, _ in },
             onLog: makeLogHandler()
         )
     }
@@ -455,10 +520,7 @@ final class LauncherViewModel {
         }
 
         if wrapperInspection.exists && wrapperInspection.wineVersion != nil {
-            updateStep(
-                .downloadTemplate,
-                status: .completed(detail: "Template Sikarugir installé")
-            )
+            updateStep(.downloadTemplate, status: .completed(detail: "Template Sikarugir prêt"))
             updateStep(
                 .downloadEngine,
                 status: .completed(detail: wrapperInspection.wineVersion ?? "Wine 11 · DXMT")

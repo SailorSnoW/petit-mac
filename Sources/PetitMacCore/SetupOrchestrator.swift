@@ -311,6 +311,57 @@ public struct SetupOrchestrator: Sendable {
         }
     }
 
+    public func updateEngine(
+        to artifact: UpstreamArtifact,
+        in wrapperURL: URL,
+        onProgress: @escaping @Sendable (Double, String) -> Void,
+        onLog: @escaping @Sendable (LogEntry.Level, String) -> Void
+    ) async throws -> WrapperInspection {
+        let archiveURL = cacheDirectory.appendingPathComponent(artifact.name)
+        onProgress(0.05, "Téléchargement \(artifact.name)…")
+        onLog(.info, "Mise à jour du moteur vers \(artifact.name)…")
+
+        _ = try await downloader.download(artifact: artifact, to: archiveURL) { progress in
+            onProgress(progress.fractionCompleted * 0.75, progress.formattedSummary)
+        }
+
+        let fileManager = FileManager.default
+        let stagingDir = fileManager.temporaryDirectory.appendingPathComponent(
+            "petitmac-engine-update-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fileManager.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: stagingDir) }
+
+        onProgress(0.82, "Extraction du moteur Wine + DXMT…")
+        let callbacks = SetupCallbacks(
+            onStepUpdate: { _, _ in },
+            onDownloadProgress: { _, _ in },
+            onLog: onLog
+        )
+        try await extractTarXZ(archiveURL: archiveURL, to: stagingDir, callbacks: callbacks)
+
+        let extractedWineURL = stagingDir.appendingPathComponent("wswine.bundle", isDirectory: true)
+        guard fileManager.fileExists(atPath: extractedWineURL.path) else {
+            throw OrchestratorError.extractedEngineMissing
+        }
+
+        onProgress(0.92, "Remplacement du moteur (préfixe et jeu conservés)…")
+        let destinationWineURL =
+            wrapperURL
+            .appendingPathComponent("Contents", isDirectory: true)
+            .appendingPathComponent("SharedSupport", isDirectory: true)
+            .appendingPathComponent("wine", isDirectory: true)
+        if fileManager.fileExists(atPath: destinationWineURL.path) {
+            try fileManager.removeItem(at: destinationWineURL)
+        }
+        try fileManager.moveItem(at: extractedWineURL, to: destinationWineURL)
+
+        onProgress(1.0, "Moteur mis à jour vers \(artifact.version)")
+        onLog(.info, "Moteur Wine mis à jour vers \(artifact.version) sans toucher au préfixe.")
+        return inspector.inspectWrapper(at: wrapperURL)
+    }
+
     private func assembleWrapperBundle(
         wrapperURL: URL,
         templateArchiveURL: URL,

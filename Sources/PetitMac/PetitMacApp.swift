@@ -15,15 +15,16 @@ struct PetitMacApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 940, height: 620)
+        .defaultSize(width: 560, height: 500)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Changer de thème (\(viewModel.theme.label))") {
-                    viewModel.toggleTheme()
+                Button("Vérifier les mises à jour") {
+                    viewModel.checkForUpdates()
                 }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .keyboardShortcut("u", modifiers: [.command])
+                .disabled(!viewModel.isReadyToPlay || viewModel.isBusy)
 
-                Button("Afficher les logs en direct") {
+                Button("Afficher les logs") {
                     viewModel.isLogsSheetPresented = true
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
