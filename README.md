@@ -1,29 +1,29 @@
 # Petit Mac
 
-Lanceur macOS natif, open-source et non officiel permettant de configurer et lancer **Petit Planet** sur Mac Apple Silicon sans passer par le Terminal.
+Unofficial, open-source native macOS launcher to set up and play **Petit Planet** on Apple Silicon Macs without touching the Terminal.
 
-> **Avertissement** : Projet communautaire non officiel, sans affiliation avec HoYoverse / Cognosphere. Aucun fichier de jeu, installeur propriétaire ou binaire Apple (`D3DMetal`) n'est hébergé ni redistribué dans ce dépôt.
+> **Disclaimer**: Unofficial community project — not affiliated with HoYoverse / Cognosphere. No game files, proprietary installers, or Apple binaries (`D3DMetal`) are hosted or redistributed in this repository.
 
 ## Stack
 
-- **macOS natif** : Swift 6 + SwiftUI (cible macOS 14.6+ / Apple Silicon)
-- **Runtime Windows** : orchestration à la volée des releases officielles **Sikarugir** (Wine 11 + **DXMT** + **MSync**, sans `D3DMetal`, sans modification client) + installeur officiel **HoYoPlay**
-- **Environnement de dev** : Nix Flake (`lefthook`, `cocogitto`, `nixfmt`, `create-dmg`) + `direnv` + toolchain Xcode (`swift`, `swift format`)
-- **Qualité** : Hooks Git locaux (`lefthook` + Conventional Commits sans co-author LLM) + CI GitHub Actions
+- **Native macOS**: Swift 6 + SwiftUI (targeting macOS 14.6+ / Apple Silicon)
+- **Windows runtime**: on-the-fly orchestration of official **Sikarugir** releases (Wine 11 + **DXMT** + **MSync**, no `D3DMetal`, no client modification) + official **HoYoPlay** installer
+- **Dev environment**: Nix Flake (`lefthook`, `cocogitto`, `nixfmt`, `create-dmg`) + `direnv` + Xcode toolchain (`swift`, `swift format`)
+- **Quality**: local Git hooks (`lefthook` + Conventional Commits without LLM co-authors) + GitHub Actions CI
 
-## Démarrage rapide
+## Quick Start
 
 ```sh
 direnv allow
 swift build
 swift test
 
-# Générer et lancer le bundle macOS .app
+# Build and launch the macOS .app bundle
 sh scripts/bundle-app.sh debug
 open dist/PetitMac.app
 ```
 
-## Vérifications locales
+## Local Checks
 
 ```sh
 swift format lint --strict --recursive Sources Tests Package.swift
@@ -33,8 +33,8 @@ nixfmt --check flake.nix
 
 ## Conventions
 
-Voir [AGENTS.md](./AGENTS.md) pour les règles légales, d'architecture, de style et de commits.
+See [AGENTS.md](./AGENTS.md) for legal, architecture, style, language, and commit guidelines.
 
-## Licence
+## License
 
-Distribué sous licence **GNU GPL v3.0 ou ultérieure** ([LICENSE](./LICENSE)), compatible avec les composants open-source amont (Wine `LGPL-2.1`, DXMT `LGPL-2.1+`, Sikarugir `LGPL-2.1`) et protégeant le projet contre les forks fermés. *Petit Planet* et *HoYoPlay* restent la propriété exclusive de HoYoverse / Cognosphere.
+Licensed under the **GNU GPL v3.0 or later** ([LICENSE](./LICENSE)), compatible with upstream open-source components (Wine `LGPL-2.1`, DXMT `LGPL-2.1+`, Sikarugir `LGPL-2.1`). *Petit Planet* and *HoYoPlay* remain the exclusive property of HoYoverse / Cognosphere.

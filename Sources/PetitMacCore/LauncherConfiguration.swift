@@ -113,16 +113,6 @@ public struct LauncherConfiguration: Sendable, Equatable {
             .appendingPathComponent(wrapperName, isDirectory: true)
     }
 
-    public static func sikarugirWrapperURL(
-        wrapperName: String = defaultConfiguration.wrapperName,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
-    ) -> URL {
-        homeDirectory
-            .appendingPathComponent("Applications", isDirectory: true)
-            .appendingPathComponent("Sikarugir", isDirectory: true)
-            .appendingPathComponent(wrapperName, isDirectory: true)
-    }
-
     public static func cacheDirectoryURL(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> URL {

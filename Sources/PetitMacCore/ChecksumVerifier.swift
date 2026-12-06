@@ -8,9 +8,9 @@ public enum ChecksumError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .fileNotFound(let path):
-            "Fichier introuvable pour vérification SHA-256 : \(path)"
+            "File not found for SHA-256 verification: \(path)"
         case .mismatch(let expected, let actual):
-            "Empreinte SHA-256 invalide (attendu \(expected.prefix(12))…, obtenu \(actual.prefix(12))…)"
+            "Invalid SHA-256 checksum (expected \(expected.prefix(12))…, got \(actual.prefix(12))…)"
         }
     }
 }

@@ -28,7 +28,7 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<'EOF'
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key>
-  <string>fr</string>
+  <string>en</string>
   <key>CFBundleDisplayName</key>
   <string>Petit Mac</string>
   <key>CFBundleExecutable</key>

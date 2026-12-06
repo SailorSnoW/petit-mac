@@ -7,9 +7,9 @@ public enum WrapperPlistError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .plistNotFound(let url):
-            "Info.plist introuvable : \(url.path)"
+            "Info.plist not found: \(url.path)"
         case .invalidFormat(let url):
-            "Format Info.plist invalide : \(url.path)"
+            "Invalid Info.plist format: \(url.path)"
         }
     }
 }

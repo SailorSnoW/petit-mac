@@ -30,6 +30,7 @@ Core pillars:
 
 ## Git & Commit Rules (Strict)
 
+- **English only**: all code, UI copy, logs, comments, documentation, and commit messages must be written in English.
 - **Conventional Commits only**: `type(optional-scope): concise summary`
   - Allowed types: `feat`, `fix`, `refactor`, `perf`, `docs`, `style`, `test`, `build`, `ci`, `chore`, `revert`.
 - **Concise and direct**: short subject line (`<= 72` chars), no body or a very short body only when a non-obvious "why" is strictly necessary.

@@ -17,9 +17,9 @@ public enum CommandError: LocalizedError {
         switch self {
         case .nonZeroExit(let executable, let exitCode, let tailOutput):
             if tailOutput.isEmpty {
-                return "\(executable) s'est terminé avec le code \(exitCode)."
+                return "\(executable) exited with code \(exitCode)."
             }
-            return "\(executable) a échoué (code \(exitCode)) : \(tailOutput)"
+            return "\(executable) failed (exit code \(exitCode)): \(tailOutput)"
         }
     }
 }

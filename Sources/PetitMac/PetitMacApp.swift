@@ -18,7 +18,7 @@ struct PetitMacApp: App {
         .defaultSize(width: 560, height: 500)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Afficher les logs") {
+                Button("Show Logs") {
                     viewModel.isLogsSheetPresented = true
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])

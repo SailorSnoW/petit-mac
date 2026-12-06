@@ -32,7 +32,7 @@ struct MainWindowView: View {
                     actionBar
 
                     Text(
-                        "Lanceur communautaire non officiel (GPL-3.0) · Sans affiliation avec HoYoverse"
+                        "Unofficial community launcher (GPL-3.0) · Not affiliated with HoYoverse"
                     )
                     .font(.caption2)
                     .foregroundStyle(PetitStyle.inkSecondary.opacity(0.75))
@@ -94,7 +94,7 @@ struct MainWindowView: View {
                         .foregroundStyle(PetitStyle.inkPrimary)
                 }
                 .adaptiveGlassButton()
-                .help("Logs en direct (⌘⇧L)")
+                .help("Live Logs (⌘⇧L)")
 
                 Button {
                     viewModel.isSettingsPopoverPresented.toggle()
@@ -125,13 +125,13 @@ struct MainWindowView: View {
 
         let label =
             if viewModel.isGameRunning {
-                "En jeu"
+                "Playing"
             } else if viewModel.isUpdatingEngine {
-                "Mise à jour"
+                "Updating"
             } else if viewModel.isWorking {
-                "Installation"
+                "Installing"
             } else if viewModel.isReadyToPlay {
-                "Prêt"
+                "Ready"
             } else {
                 "macOS"
             }
@@ -185,7 +185,7 @@ struct MainWindowView: View {
                 .foregroundStyle(PetitStyle.meadowGreen)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(viewModel.isGameRunning ? "Petit Planet est en cours" : "Prêt à lancer")
+                    Text(viewModel.isGameRunning ? "Petit Planet is running" : "Ready to Launch")
                         .font(.system(.headline, design: .rounded, weight: .bold))
                         .foregroundStyle(PetitStyle.inkPrimary)
                     Text(
@@ -203,7 +203,7 @@ struct MainWindowView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text(viewModel.updateStatusText ?? "Mise à jour du moteur…")
+                        Text(viewModel.updateStatusText ?? "Updating engine…")
                             .font(.caption)
                             .foregroundStyle(PetitStyle.inkSecondary)
                         Spacer()
@@ -221,17 +221,17 @@ struct MainWindowView: View {
                     Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                         .foregroundStyle(PetitStyle.starGold)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Mise à jour moteur disponible")
+                        Text("Engine update available")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(PetitStyle.inkPrimary)
                         Text(
-                            "Wine Sikarugir \(viewModel.pinnedEngineArtifact.version) · préfixe et jeu conservés"
+                            "Wine Sikarugir \(viewModel.pinnedEngineArtifact.version) · prefix and game preserved"
                         )
                         .font(.caption2)
                         .foregroundStyle(PetitStyle.inkSecondary)
                     }
                     Spacer()
-                    Button("Mettre à jour") {
+                    Button("Update") {
                         viewModel.installPinnedEngineUpgrade()
                     }
                     .adaptiveGlassButton()
@@ -257,7 +257,7 @@ struct MainWindowView: View {
     private var hoyoPlayCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Installeur HoYoPlay (.exe)")
+                Text("HoYoPlay Installer (.exe)")
                     .font(.system(.subheadline, design: .rounded, weight: .bold))
                     .foregroundStyle(PetitStyle.inkPrimary)
                 Spacer()
@@ -273,7 +273,7 @@ struct MainWindowView: View {
                     Button {
                         viewModel.runHoYoPlayInstaller(installerURL: detected)
                     } label: {
-                        Label("Utiliser \(detected.lastPathComponent)", systemImage: "sparkles")
+                        Label("Use \(detected.lastPathComponent)", systemImage: "sparkles")
                     }
                     .adaptiveGlassProminentButton()
                     .tint(PetitStyle.starAmber)
@@ -281,7 +281,7 @@ struct MainWindowView: View {
                     .disabled(viewModel.isBusy)
                 }
 
-                Button("Choisir un .exe…") {
+                Button("Choose .exe…") {
                     viewModel.isFileImporterPresented = true
                 }
                 .adaptiveGlassButton()
@@ -290,7 +290,7 @@ struct MainWindowView: View {
 
                 Spacer()
 
-                Text("ou déposer ici")
+                Text("or drop here")
                     .font(.caption2)
                     .foregroundStyle(PetitStyle.inkSecondary)
             }
@@ -351,7 +351,7 @@ struct MainWindowView: View {
                 }
 
                 if viewModel.isBusy {
-                    Button("Annuler", role: .destructive) {
+                    Button("Cancel", role: .destructive) {
                         viewModel.cancelCurrentTask()
                     }
                     .adaptiveGlassButton()
@@ -371,7 +371,7 @@ struct MainWindowView: View {
             Button {
                 viewModel.stopGame()
             } label: {
-                Label("Arrêter", systemImage: "stop.fill")
+                Label("Stop", systemImage: "stop.fill")
                     .font(.system(.headline, design: .rounded, weight: .bold))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)
@@ -382,7 +382,7 @@ struct MainWindowView: View {
             Button {
                 viewModel.launchGame()
             } label: {
-                Label("Lancer", systemImage: "play.fill")
+                Label("Launch", systemImage: "play.fill")
                     .font(.system(.headline, design: .rounded, weight: .bold))
                     .foregroundStyle(PetitStyle.ctaInk)
                     .padding(.horizontal, 20)
@@ -395,7 +395,7 @@ struct MainWindowView: View {
             Button {
                 viewModel.runHoYoPlayInstaller(installerURL: installer)
             } label: {
-                Label("Installer HoYoPlay", systemImage: "arrow.down.app.fill")
+                Label("Install HoYoPlay", systemImage: "arrow.down.app.fill")
                     .font(.system(.headline, design: .rounded, weight: .bold))
                     .foregroundStyle(PetitStyle.ctaInk)
                     .padding(.horizontal, 14)
@@ -409,7 +409,7 @@ struct MainWindowView: View {
                 viewModel.startAutomatedSetup()
             } label: {
                 Label(
-                    viewModel.isWorking ? "Installation…" : "Installer",
+                    viewModel.isWorking ? "Installing…" : "Install",
                     systemImage: viewModel.isWorking ? "hourglass" : "arrow.down.circle.fill"
                 )
                 .font(.system(.headline, design: .rounded, weight: .bold))
@@ -497,7 +497,7 @@ private struct StepRowView: View {
     private var detailText: String {
         switch step.status {
         case .pending:
-            "En attente"
+            "Pending"
         case .inProgress(_, let detail),
             .waitingForUser(let detail),
             .completed(let detail):
@@ -535,21 +535,6 @@ private struct SettingsPopoverView: View {
                 .textSelection(.enabled)
                 .lineLimit(2)
 
-            if viewModel.hasSikarugirWrapper {
-                Picker(
-                    "Source",
-                    selection: Binding(
-                        get: { !viewModel.isUsingSikarugirWrapper },
-                        set: { viewModel.switchWrapperTarget(useManaged: $0) }
-                    )
-                ) {
-                    Text("PetitMac").tag(true)
-                    Text("Sikarugir").tag(false)
-                }
-                .pickerStyle(.segmented)
-                .disabled(viewModel.isBusy || viewModel.isGameRunning)
-            }
-
             Divider()
 
             Toggle(
@@ -584,7 +569,7 @@ private struct SettingsPopoverView: View {
                 Button {
                     viewModel.refreshState()
                 } label: {
-                    Label("Actualiser", systemImage: "arrow.clockwise")
+                    Label("Refresh", systemImage: "arrow.clockwise")
                 }
                 .adaptiveGlassButton()
                 .controlSize(.small)
@@ -595,7 +580,7 @@ private struct SettingsPopoverView: View {
                 viewModel.resetManagedInstallation()
                 viewModel.isSettingsPopoverPresented = false
             } label: {
-                Label("Réinitialiser PetitMac", systemImage: "trash")
+                Label("Reset PetitMac", systemImage: "trash")
                     .frame(maxWidth: .infinity)
             }
             .adaptiveGlassButton()
@@ -617,15 +602,15 @@ private struct LogsSheetView: View {
                 Label("Logs", systemImage: "terminal")
                     .font(.system(.headline, design: .rounded, weight: .bold))
                 Spacer()
-                Button("Copier") {
+                Button("Copy") {
                     viewModel.copyLogsToPasteboard()
                 }
                 .adaptiveGlassButton()
-                Button("Effacer") {
+                Button("Clear") {
                     viewModel.clearLogs()
                 }
                 .adaptiveGlassButton()
-                Button("Fermer") {
+                Button("Close") {
                     dismiss()
                 }
                 .adaptiveGlassProminentButton()
@@ -635,7 +620,7 @@ private struct LogsSheetView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         if viewModel.logs.isEmpty {
-                            Text("Aucun log pour le moment.")
+                            Text("No logs yet.")
                                 .foregroundStyle(.secondary)
                                 .font(.caption)
                                 .padding()

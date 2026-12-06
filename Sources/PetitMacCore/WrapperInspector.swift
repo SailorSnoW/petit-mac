@@ -93,7 +93,7 @@ public struct WrapperInspector: Sendable {
         )
     }
 
-    public func discoverPreferredWrapper(
+    public func inspectManagedWrapper(
         wrapperName: String = LauncherConfiguration.defaultConfiguration.wrapperName
     ) -> WrapperInspection {
         let managedURL = LauncherConfiguration.managedWrapperURL(

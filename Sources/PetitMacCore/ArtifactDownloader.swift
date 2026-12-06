@@ -13,11 +13,11 @@ public enum DownloadError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidHTTPResponse(let statusCode):
-            "Erreur serveur lors du téléchargement (HTTP \(statusCode))."
+            "Server error while downloading (HTTP \(statusCode))."
         case .invalidWindowsExecutable:
-            "Le fichier téléchargé n'est pas un exécutable Windows (.exe) valide."
+            "Downloaded file is not a valid Windows executable (.exe)."
         case .cancelled:
-            "Téléchargement annulé."
+            "Download cancelled."
         }
     }
 }

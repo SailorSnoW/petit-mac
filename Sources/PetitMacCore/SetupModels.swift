@@ -13,34 +13,34 @@ public enum SetupStepID: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .systemCheck:
-            "Vérification système"
+            "System Check"
         case .downloadTemplate:
-            "Template Sikarugir"
+            "Sikarugir Template"
         case .downloadEngine:
-            "Moteur Wine 11 + DXMT"
+            "Wine 11 + DXMT Engine"
         case .assembleWrapper:
-            "Assemblage & Préfixe"
+            "Wrapper & Prefix"
         case .installVCRuntime:
             "Visual C++ 2022"
         case .installHoYoPlay:
-            "Installeur HoYoPlay"
+            "HoYoPlay Installer"
         }
     }
 
     public var subtitle: String {
         switch self {
         case .systemCheck:
-            "Apple Silicon, macOS 14.6+ et Rosetta 2"
+            "Apple Silicon, macOS 14.6+ and Rosetta 2"
         case .downloadTemplate:
-            "Conteneur Sikarugir officiel (SHA-256 vérifié)"
+            "Official Sikarugir container (SHA-256 verified)"
         case .downloadEngine:
-            "Wine 11.0 + DXMT natif Metal (sans D3DMetal)"
+            "Wine 11.0 + native Metal DXMT (no D3DMetal)"
         case .assembleWrapper:
-            "Création du préfixe Windows 10 + MSync"
+            "Windows 10 prefix setup + MSync"
         case .installVCRuntime:
-            "Bibliothèques VC++ requises par HoYoPlay"
+            "VC++ runtime libraries required by HoYoPlay"
         case .installHoYoPlay:
-            "Installation officielle & liaison launcher.exe"
+            "Official installation & launcher.exe binding"
         }
     }
 

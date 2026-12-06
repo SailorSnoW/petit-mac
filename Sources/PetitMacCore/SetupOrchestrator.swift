@@ -11,17 +11,17 @@ public enum OrchestratorError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .unsupportedMacOS(let version):
-            "macOS 14.6 ou supérieur est requis (version détectée : \(version))."
+            "macOS 14.6 or later is required (detected: \(version))."
         case .rosettaMissing:
-            "Rosetta 2 est requis sur Apple Silicon. Clique sur « Installer Rosetta 2 » pour continuer."
+            "Rosetta 2 is required on Apple Silicon. Click \"Rosetta 2\" to continue."
         case .extractedTemplateMissing:
-            "Impossible de trouver le bundle Template-.app après l'extraction."
+            "Could not find Template-.app bundle after extraction."
         case .extractedEngineMissing:
-            "Impossible de trouver wswine.bundle après l'extraction du moteur."
+            "Could not find wswine.bundle after engine extraction."
         case .sikarugirExecutableMissing(let url):
-            "Exécutable Sikarugir introuvable dans le wrapper : \(url.path)"
+            "Sikarugir executable not found in wrapper: \(url.path)"
         case .hoyoPlayNotInstalledAfterSetup:
-            "HoYoPlay n'a pas été détecté dans C:\\Program Files\\HoYoPlay après la fermeture de l'installeur."
+            "HoYoPlay was not detected in C:\\Program Files\\HoYoPlay after the installer closed."
         }
     }
 }
@@ -88,7 +88,7 @@ public struct SetupOrchestrator: Sendable {
         forceRebuild: Bool = false,
         callbacks: SetupCallbacks
     ) async throws -> WrapperInspection {
-        callbacks.onStepUpdate(.systemCheck, .inProgress(progress: 0.3, detail: "Analyse du Mac…"))
+        callbacks.onStepUpdate(.systemCheck, .inProgress(progress: 0.3, detail: "Checking Mac…"))
         let system = inspector.inspectSystem()
         guard system.isMacOSSupported else {
             let error = OrchestratorError.unsupportedMacOS(system.macOSVersion)
@@ -105,7 +105,7 @@ public struct SetupOrchestrator: Sendable {
             .systemCheck,
             .completed(detail: "macOS \(system.macOSVersion) · \(archLabel)")
         )
-        callbacks.onLog(.info, "Système validé : macOS \(system.macOSVersion) (\(archLabel))")
+        callbacks.onLog(.info, "System verified: macOS \(system.macOSVersion) (\(archLabel))")
 
         let currentInspection = inspector.inspectWrapper(at: wrapperURL)
         let needsAssembly =
@@ -121,9 +121,9 @@ public struct SetupOrchestrator: Sendable {
         if needsAssembly {
             callbacks.onStepUpdate(
                 .downloadTemplate,
-                .inProgress(progress: 0, detail: "Connexion à GitHub Releases…")
+                .inProgress(progress: 0, detail: "Connecting to GitHub Releases…")
             )
-            callbacks.onLog(.info, "Téléchargement \(configuration.templateArtifact.name)…")
+            callbacks.onLog(.info, "Downloading \(configuration.templateArtifact.name)…")
             _ = try await downloader.download(
                 artifact: configuration.templateArtifact,
                 to: templateArchiveURL
@@ -139,14 +139,14 @@ public struct SetupOrchestrator: Sendable {
             }
             callbacks.onStepUpdate(
                 .downloadTemplate,
-                .completed(detail: "v\(configuration.templateArtifact.version) · SHA-256 vérifié")
+                .completed(detail: "v\(configuration.templateArtifact.version) · SHA-256 verified")
             )
 
             callbacks.onStepUpdate(
                 .downloadEngine,
-                .inProgress(progress: 0, detail: "Connexion à GitHub Releases…")
+                .inProgress(progress: 0, detail: "Connecting to GitHub Releases…")
             )
-            callbacks.onLog(.info, "Téléchargement \(configuration.engineArtifact.name)…")
+            callbacks.onLog(.info, "Downloading \(configuration.engineArtifact.name)…")
             _ = try await downloader.download(
                 artifact: configuration.engineArtifact,
                 to: engineArchiveURL
@@ -162,7 +162,8 @@ public struct SetupOrchestrator: Sendable {
             }
             callbacks.onStepUpdate(
                 .downloadEngine,
-                .completed(detail: "Wine \(configuration.engineArtifact.version) · SHA-256 vérifié")
+                .completed(
+                    detail: "Wine \(configuration.engineArtifact.version) · SHA-256 verified")
             )
 
             try await assembleWrapperBundle(
@@ -174,15 +175,15 @@ public struct SetupOrchestrator: Sendable {
         } else {
             callbacks.onStepUpdate(
                 .downloadTemplate,
-                .completed(detail: "Déjà présent dans le wrapper")
+                .completed(detail: "Already present in wrapper")
             )
             callbacks.onStepUpdate(
                 .downloadEngine,
-                .completed(detail: currentInspection.wineVersion ?? "Wine 11 prêt")
+                .completed(detail: currentInspection.wineVersion ?? "Wine 11 ready")
             )
             callbacks.onStepUpdate(
                 .assembleWrapper,
-                .completed(detail: "Préfixe Windows 10 déjà configuré")
+                .completed(detail: "Windows 10 prefix already configured")
             )
         }
 
@@ -192,7 +193,7 @@ public struct SetupOrchestrator: Sendable {
         } else {
             callbacks.onStepUpdate(
                 .installVCRuntime,
-                .completed(detail: "vcruntime140.dll déjà installé")
+                .completed(detail: "vcruntime140.dll already installed")
             )
         }
 
@@ -201,7 +202,7 @@ public struct SetupOrchestrator: Sendable {
             try configureLauncherPlist(at: wrapperURL)
             callbacks.onStepUpdate(
                 .installHoYoPlay,
-                .completed(detail: "HoYoPlay détecté et lié")
+                .completed(detail: "HoYoPlay detected and linked")
             )
             return inspector.inspectWrapper(at: wrapperURL)
         }
@@ -210,11 +211,11 @@ public struct SetupOrchestrator: Sendable {
         do {
             callbacks.onStepUpdate(
                 .installHoYoPlay,
-                .inProgress(progress: 0, detail: "Téléchargement du dernier HoYoPlay officiel…")
+                .inProgress(progress: 0, detail: "Downloading latest official HoYoPlay…")
             )
             callbacks.onLog(
                 .info,
-                "Téléchargement du dernier installeur officiel HoYoPlay (Petit Planet)…"
+                "Downloading latest official HoYoPlay installer (Petit Planet)…"
             )
             _ = try await downloader.downloadLatestExecutable(
                 from: configuration.hoyoPlayInstallerURL,
@@ -237,12 +238,12 @@ public struct SetupOrchestrator: Sendable {
         } catch {
             callbacks.onLog(
                 .warning,
-                "Téléchargement auto HoYoPlay indisponible (\(error.localizedDescription)) — bascule en mode manuel."
+                "Automatic HoYoPlay download unavailable (\(error.localizedDescription)) — falling back to manual mode."
             )
             callbacks.onStepUpdate(
                 .installHoYoPlay,
                 .waitingForUser(
-                    detail: "Télécharge ou sélectionne l'installeur officiel HoYoPlay (.exe)"
+                    detail: "Download or select the official HoYoPlay installer (.exe)"
                 )
             )
             return updatedInspection
@@ -270,7 +271,7 @@ public struct SetupOrchestrator: Sendable {
             .installHoYoPlay,
             .inProgress(
                 progress: 0.85,
-                detail: "Fenêtre HoYoPlay ouverte — installe puis ferme le launcher"
+                detail: "HoYoPlay window open — complete setup then close the launcher"
             )
         )
         callbacks.onLog(.command, "Sikarugir WSS-installer \(installerURL.lastPathComponent)")
@@ -303,9 +304,9 @@ public struct SetupOrchestrator: Sendable {
         try configureLauncherPlist(at: wrapperURL)
         callbacks.onStepUpdate(
             .installHoYoPlay,
-            .completed(detail: "HoYoPlay installé et lié à PetitPlanet.app")
+            .completed(detail: "HoYoPlay installed and linked to PetitPlanet.app")
         )
-        callbacks.onLog(.info, "Info.plist mis à jour vers \(configuration.launcherExecutablePath)")
+        callbacks.onLog(.info, "Info.plist updated to \(configuration.launcherExecutablePath)")
         return inspector.inspectWrapper(at: wrapperURL)
     }
 
@@ -318,7 +319,7 @@ public struct SetupOrchestrator: Sendable {
             throw OrchestratorError.sikarugirExecutableMissing(executable)
         }
 
-        onLog(.command, "Lancement de \(wrapperURL.lastPathComponent) (DXMT + MSync)")
+        onLog(.command, "Launching \(wrapperURL.lastPathComponent) (DXMT + MSync)")
         let result = try await runner.run(
             executableURL: executable,
             arguments: [],
@@ -359,8 +360,8 @@ public struct SetupOrchestrator: Sendable {
         onLog: @escaping @Sendable (LogEntry.Level, String) -> Void
     ) async throws -> WrapperInspection {
         let archiveURL = cacheDirectory.appendingPathComponent(artifact.name)
-        onProgress(0.05, "Téléchargement \(artifact.name)…")
-        onLog(.info, "Mise à jour du moteur vers \(artifact.name)…")
+        onProgress(0.05, "Downloading \(artifact.name)…")
+        onLog(.info, "Updating engine to \(artifact.name)…")
 
         _ = try await downloader.download(artifact: artifact, to: archiveURL) { progress in
             onProgress(progress.fractionCompleted * 0.75, progress.formattedSummary)
@@ -374,7 +375,7 @@ public struct SetupOrchestrator: Sendable {
         try fileManager.createDirectory(at: stagingDir, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: stagingDir) }
 
-        onProgress(0.82, "Extraction du moteur Wine + DXMT…")
+        onProgress(0.82, "Extracting Wine + DXMT engine…")
         let callbacks = SetupCallbacks(
             onStepUpdate: { _, _ in },
             onDownloadProgress: { _, _ in },
@@ -387,7 +388,7 @@ public struct SetupOrchestrator: Sendable {
             throw OrchestratorError.extractedEngineMissing
         }
 
-        onProgress(0.92, "Remplacement du moteur (préfixe et jeu conservés)…")
+        onProgress(0.92, "Replacing engine (prefix and game preserved)…")
         let destinationWineURL =
             wrapperURL
             .appendingPathComponent("Contents", isDirectory: true)
@@ -398,8 +399,8 @@ public struct SetupOrchestrator: Sendable {
         }
         try fileManager.moveItem(at: extractedWineURL, to: destinationWineURL)
 
-        onProgress(1.0, "Moteur mis à jour vers \(artifact.version)")
-        onLog(.info, "Moteur Wine mis à jour vers \(artifact.version) sans toucher au préfixe.")
+        onProgress(1.0, "Engine updated to \(artifact.version)")
+        onLog(.info, "Wine engine updated to \(artifact.version) without modifying the prefix.")
         return inspector.inspectWrapper(at: wrapperURL)
     }
 
@@ -419,7 +420,7 @@ public struct SetupOrchestrator: Sendable {
 
         callbacks.onStepUpdate(
             .assembleWrapper,
-            .inProgress(progress: 0.2, detail: "Extraction du template Sikarugir…")
+            .inProgress(progress: 0.2, detail: "Extracting Sikarugir template…")
         )
         try await extractTarXZ(archiveURL: templateArchiveURL, to: stagingDir, callbacks: callbacks)
 
@@ -436,7 +437,7 @@ public struct SetupOrchestrator: Sendable {
 
         callbacks.onStepUpdate(
             .assembleWrapper,
-            .inProgress(progress: 0.45, detail: "Extraction de Wine 11 + DXMT…")
+            .inProgress(progress: 0.45, detail: "Extracting Wine 11 + DXMT…")
         )
         try await extractTarXZ(
             archiveURL: engineArchiveURL,
@@ -461,7 +462,9 @@ public struct SetupOrchestrator: Sendable {
         callbacks.onStepUpdate(
             .assembleWrapper,
             .inProgress(
-                progress: 0.65, detail: "Assemblage du bundle \(wrapperURL.lastPathComponent)…")
+                progress: 0.65,
+                detail: "Assembling \(wrapperURL.lastPathComponent) bundle…"
+            )
         )
         try fileManager.moveItem(at: templateApp, to: wrapperURL)
 
@@ -490,7 +493,7 @@ public struct SetupOrchestrator: Sendable {
 
         callbacks.onStepUpdate(
             .assembleWrapper,
-            .inProgress(progress: 0.85, detail: "Initialisation du préfixe Windows 10…")
+            .inProgress(progress: 0.85, detail: "Initializing Windows 10 prefix…")
         )
         let executable = sikarugirExecutableURL(for: wrapperURL)
         callbacks.onLog(.command, "Sikarugir WSS-wineprefixcreate")
@@ -511,7 +514,7 @@ public struct SetupOrchestrator: Sendable {
 
         callbacks.onStepUpdate(
             .assembleWrapper,
-            .completed(detail: "Préfixe Windows 10 · DXMT + MSync prêt")
+            .completed(detail: "Windows 10 prefix · DXMT + MSync ready")
         )
     }
 
@@ -524,7 +527,7 @@ public struct SetupOrchestrator: Sendable {
         let executable = sikarugirExecutableURL(for: wrapperURL)
         callbacks.onStepUpdate(
             .installVCRuntime,
-            .inProgress(progress: 0.35, detail: "Installation silencieuse de vcrun2022…")
+            .inProgress(progress: 0.35, detail: "Silently installing vcrun2022…")
         )
         callbacks.onLog(.command, "Sikarugir WSS-winetricks vcrun2022")
 
@@ -547,7 +550,7 @@ public struct SetupOrchestrator: Sendable {
 
         callbacks.onStepUpdate(
             .installVCRuntime,
-            .completed(detail: "Visual C++ 2022 installé")
+            .completed(detail: "Visual C++ 2022 installed")
         )
     }
 
@@ -567,9 +570,9 @@ public struct SetupOrchestrator: Sendable {
 
         callbacks.onStepUpdate(
             .installVCRuntime,
-            .inProgress(progress: 0.15, detail: "Récupération de winetricks (Sikarugir)…")
+            .inProgress(progress: 0.15, detail: "Fetching winetricks (Sikarugir)…")
         )
-        callbacks.onLog(.info, "Téléchargement de winetricks depuis Sikarugir-App/winetricks…")
+        callbacks.onLog(.info, "Downloading winetricks from Sikarugir-App/winetricks…")
 
         let (data, response) = try await URLSession.shared.data(
             from: configuration.winetricksScriptURL

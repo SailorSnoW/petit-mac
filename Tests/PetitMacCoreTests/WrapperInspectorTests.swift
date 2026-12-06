@@ -42,7 +42,7 @@ func wrapperInspectorDetectsReadyWrapperAndLatestInstaller() throws {
     try Data("mz".utf8).write(to: installerURL)
 
     let inspector = WrapperInspector(homeDirectory: tempHome)
-    let inspection = inspector.discoverPreferredWrapper()
+    let inspection = inspector.inspectManagedWrapper()
 
     #expect(inspection.exists)
     #expect(inspection.wineVersion == "wine sikarugir 11.0 (revision 1)")

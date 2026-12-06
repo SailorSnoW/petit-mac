@@ -35,7 +35,7 @@ struct MenuBarStatusView: View {
                     Button {
                         viewModel.stopGame()
                     } label: {
-                        Label("Arrêter", systemImage: "stop.fill")
+                        Label("Stop", systemImage: "stop.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .adaptiveGlassProminentButton()
@@ -44,7 +44,7 @@ struct MenuBarStatusView: View {
                     Button {
                         viewModel.launchGame()
                     } label: {
-                        Label("Lancer", systemImage: "play.fill")
+                        Label("Launch", systemImage: "play.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .adaptiveGlassProminentButton()
@@ -54,7 +54,7 @@ struct MenuBarStatusView: View {
                     Button {
                         viewModel.startAutomatedSetup()
                     } label: {
-                        Label("Installer", systemImage: "arrow.down.circle.fill")
+                        Label("Install", systemImage: "arrow.down.circle.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .adaptiveGlassProminentButton()
@@ -68,12 +68,12 @@ struct MenuBarStatusView: View {
                     Image(systemName: "macwindow")
                 }
                 .adaptiveGlassButton()
-                .help("Ouvrir la fenêtre")
+                .help("Open Window")
             }
 
             Divider()
 
-            Button("Quitter") {
+            Button("Quit") {
                 NSApp.terminate(nil)
             }
             .buttonStyle(.plain)

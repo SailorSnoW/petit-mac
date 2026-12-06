@@ -6,7 +6,7 @@ import Testing
 func overallProgressAveragesStepStatesSmoothly() {
     let steps: [SetupStepState] = [
         SetupStepState(id: .systemCheck, status: .completed(detail: "OK")),
-        SetupStepState(id: .downloadTemplate, status: .inProgress(progress: 0.5, detail: "50 %")),
+        SetupStepState(id: .downloadTemplate, status: .inProgress(progress: 0.5, detail: "50%")),
         SetupStepState(id: .downloadEngine, status: .pending),
         SetupStepState(id: .assembleWrapper, status: .pending),
     ]
