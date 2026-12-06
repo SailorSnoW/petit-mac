@@ -1,3 +1,4 @@
+import Foundation
 import PetitMacCore
 import Testing
 
@@ -24,4 +25,21 @@ func downloadProgressComputesClampedFraction() {
 
     #expect(abs(progress.fractionCompleted - 0.5) < 0.001)
     #expect(progress.formattedSummary.contains("/s"))
+}
+
+@Test
+func wrapperInspectionDetectsPinnedEngineUpgradeLocally() {
+    let inspection = WrapperInspection(
+        wrapperURL: URL(fileURLWithPath: "/tmp/PetitPlanet.app"),
+        exists: true,
+        wineVersion: "wine sikarugir 11.0 (revision 1)",
+        hasPrefix: true,
+        hasVCRuntime: true,
+        hasHoYoPlay: true,
+        settings: nil
+    )
+
+    #expect(!inspection.needsPinnedEngineUpgrade(pinnedVersion: "11.0_1"))
+    #expect(inspection.needsPinnedEngineUpgrade(pinnedVersion: "11.0_2"))
+    #expect(inspection.needsPinnedEngineUpgrade(pinnedVersion: "11.1"))
 }

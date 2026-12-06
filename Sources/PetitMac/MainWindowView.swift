@@ -42,11 +42,6 @@ struct MainWindowView: View {
         }
         .preferredColorScheme(.dark)
         .frame(minWidth: 540, idealWidth: 560, minHeight: 470, idealHeight: 500)
-        .task {
-            if viewModel.isReadyToPlay {
-                viewModel.checkForUpdates()
-            }
-        }
         .sheet(isPresented: $viewModel.isLogsSheetPresented) {
             LogsSheetView(viewModel: viewModel)
         }
@@ -65,9 +60,16 @@ struct MainWindowView: View {
     }
 
     private var shouldShowHoYoPlayCard: Bool {
-        !viewModel.isReadyToPlay
-            && viewModel.wrapperInspection.exists
-            && viewModel.wrapperInspection.hasPrefix
+        guard !viewModel.isReadyToPlay,
+            let step = viewModel.steps.first(where: { $0.id == .installHoYoPlay })
+        else { return false }
+
+        switch step.status {
+        case .waitingForUser, .failed:
+            return true
+        default:
+            return false
+        }
     }
 
     private var headerRow: some View {
@@ -196,9 +198,9 @@ struct MainWindowView: View {
                 Spacer()
             }
 
-            Divider().opacity(0.3)
-
             if viewModel.isUpdatingEngine {
+                Divider().opacity(0.3)
+
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(viewModel.updateStatusText ?? "Mise à jour du moteur…")
@@ -212,7 +214,9 @@ struct MainWindowView: View {
                     ProgressView(value: viewModel.updateProgress)
                         .tint(PetitStyle.starGold)
                 }
-            } else if let update = viewModel.availableEngineUpdate {
+            } else if viewModel.needsEngineUpgrade {
+                Divider().opacity(0.3)
+
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                         .foregroundStyle(PetitStyle.starGold)
@@ -220,34 +224,19 @@ struct MainWindowView: View {
                         Text("Mise à jour moteur disponible")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(PetitStyle.inkPrimary)
-                        Text("Wine Sikarugir \(update.version) · préfixe et jeu conservés")
-                            .font(.caption2)
-                            .foregroundStyle(PetitStyle.inkSecondary)
+                        Text(
+                            "Wine Sikarugir \(viewModel.pinnedEngineArtifact.version) · préfixe et jeu conservés"
+                        )
+                        .font(.caption2)
+                        .foregroundStyle(PetitStyle.inkSecondary)
                     }
                     Spacer()
                     Button("Mettre à jour") {
-                        viewModel.installEngineUpdate()
+                        viewModel.installPinnedEngineUpgrade()
                     }
                     .adaptiveGlassButton()
                     .controlSize(.small)
                     .disabled(viewModel.isGameRunning)
-                }
-            } else {
-                HStack {
-                    Text(
-                        viewModel.isCheckingUpdates
-                            ? "Vérification des mises à jour…"
-                            : "Moteur Wine + DXMT à jour"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(PetitStyle.inkSecondary)
-                    Spacer()
-                    Button("Vérifier") {
-                        viewModel.checkForUpdates()
-                    }
-                    .adaptiveGlassButton()
-                    .controlSize(.small)
-                    .disabled(viewModel.isCheckingUpdates || viewModel.isGameRunning)
                 }
             }
         }

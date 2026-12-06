@@ -22,4 +22,7 @@ func pinnedUpstreamArtifactsUseHTTPSAndValidSHA256() {
         #expect(artifact.sha256.count == 64)
         #expect(artifact.sha256.allSatisfy { $0.isHexDigit })
     }
+
+    #expect(config.hoyoPlayInstallerURL.scheme == "https")
+    #expect(config.winetricksScriptURL.scheme == "https")
 }

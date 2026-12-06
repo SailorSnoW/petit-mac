@@ -14,11 +14,9 @@ final class LauncherViewModel {
 
     var isWorking = false
     var isGameRunning = false
-    var isCheckingUpdates = false
     var isUpdatingEngine = false
     var updateProgress: Double = 0
     var updateStatusText: String?
-    var availableEngineUpdate: UpstreamArtifact?
 
     var isLogsSheetPresented = false
     var isSettingsPopoverPresented = false
@@ -30,7 +28,6 @@ final class LauncherViewModel {
 
     private let inspector = WrapperInspector()
     private let orchestrator = SetupOrchestrator()
-    private let updateChecker = ReleaseUpdateChecker()
     private var activeTask: Task<Void, Never>?
     private var gameTask: Task<Void, Never>?
 
@@ -56,6 +53,16 @@ final class LauncherViewModel {
 
     var isReadyToPlay: Bool {
         wrapperInspection.isReadyToLaunch
+    }
+
+    var pinnedEngineArtifact: UpstreamArtifact {
+        orchestrator.configuration.engineArtifact
+    }
+
+    var needsEngineUpgrade: Bool {
+        wrapperInspection.needsPinnedEngineUpgrade(
+            pinnedVersion: pinnedEngineArtifact.version
+        )
     }
 
     var isBusy: Bool {
@@ -148,7 +155,6 @@ final class LauncherViewModel {
             ? LauncherConfiguration.managedWrapperURL()
             : LauncherConfiguration.sikarugirWrapperURL()
         wrapperInspection = inspector.inspectWrapper(at: targetURL)
-        availableEngineUpdate = nil
         syncSettingsFromInspection()
         syncStepsFromInspection()
         appendLog(.info, "Wrapper sélectionné : \(targetURL.path)")
@@ -161,50 +167,19 @@ final class LauncherViewModel {
         try? FileManager.default.removeItem(at: managedURL)
         try? FileManager.default.removeItem(at: cacheURL)
         wrapperInspection = inspector.inspectWrapper(at: managedURL)
-        availableEngineUpdate = nil
         errorBanner = nil
         syncSettingsFromInspection()
         syncStepsFromInspection()
         appendLog(.info, "Installation et cache PetitMac réinitialisés.")
     }
 
-    func checkForUpdates() {
-        guard isReadyToPlay, !isCheckingUpdates, !isBusy else { return }
-        isCheckingUpdates = true
-        let installedVersion = wrapperInspection.wineVersion
-        let checker = self.updateChecker
-
-        Task {
-            do {
-                let result = try await checker.checkForEngineUpdate(
-                    installedWineVersion: installedVersion
-                )
-                availableEngineUpdate = result.isUpdateAvailable ? result.latestArtifact : nil
-                isCheckingUpdates = false
-                if result.isUpdateAvailable {
-                    appendLog(
-                        .info,
-                        "Mise à jour moteur disponible : \(result.latestArtifact.name)"
-                    )
-                } else {
-                    appendLog(
-                        .info,
-                        "Moteur à jour (\(result.latestArtifact.version))."
-                    )
-                }
-            } catch {
-                isCheckingUpdates = false
-                appendLog(.warning, "Vérification des mises à jour : \(error.localizedDescription)")
-            }
-        }
-    }
-
-    func installEngineUpdate() {
-        guard let artifact = availableEngineUpdate, !isBusy, !isGameRunning else { return }
+    func installPinnedEngineUpgrade() {
+        guard needsEngineUpgrade, !isBusy, !isGameRunning else { return }
+        let artifact = pinnedEngineArtifact
         errorBanner = nil
         isUpdatingEngine = true
         updateProgress = 0
-        updateStatusText = "Préparation de la mise à jour…"
+        updateStatusText = "Mise à jour du moteur vers \(artifact.version)…"
 
         let targetURL = wrapperInspection.wrapperURL
         let orchestrator = self.orchestrator
@@ -225,7 +200,6 @@ final class LauncherViewModel {
                     onLog: onLog
                 )
                 wrapperInspection = updated
-                availableEngineUpdate = nil
                 isUpdatingEngine = false
                 updateStatusText = nil
                 syncStepsFromInspection()
@@ -546,20 +520,8 @@ final class LauncherViewModel {
 
         if wrapperInspection.hasHoYoPlay {
             updateStep(.installHoYoPlay, status: .completed(detail: "HoYoPlay lié et prêt"))
-        } else if wrapperInspection.exists && wrapperInspection.hasPrefix {
-            updateStep(
-                .installHoYoPlay,
-                status: .waitingForUser(detail: "Sélectionne l'installeur officiel HoYoPlay (.exe)")
-            )
         } else {
             updateStep(.installHoYoPlay, status: .pending)
         }
-    }
-}
-
-private extension DownloadError {
-    var isCancelled: Bool {
-        if case .cancelled = self { return true }
-        return false
     }
 }

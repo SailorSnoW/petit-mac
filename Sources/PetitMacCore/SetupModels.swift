@@ -229,6 +229,27 @@ public struct WrapperInspection: Sendable, Equatable {
     public var isReadyToLaunch: Bool {
         exists && wineVersion != nil && hasPrefix && hasHoYoPlay
     }
+
+    public func needsPinnedEngineUpgrade(pinnedVersion: String) -> Bool {
+        guard isReadyToLaunch, let wineVersion else { return false }
+        let installed = Self.versionNumbers(in: wineVersion)
+        let pinned = Self.versionNumbers(in: pinnedVersion)
+        guard !installed.isEmpty, !pinned.isEmpty else { return false }
+
+        let count = max(installed.count, pinned.count)
+        for index in 0..<count {
+            let lhs = index < installed.count ? installed[index] : 0
+            let rhs = index < pinned.count ? pinned[index] : 0
+            if lhs != rhs {
+                return lhs < rhs
+            }
+        }
+        return false
+    }
+
+    private static func versionNumbers(in raw: String) -> [Int] {
+        raw.matches(of: /\d+/).compactMap { Int($0.output) }
+    }
 }
 
 public struct LogEntry: Identifiable, Sendable, Equatable {

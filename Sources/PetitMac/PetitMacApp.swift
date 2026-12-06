@@ -18,12 +18,6 @@ struct PetitMacApp: App {
         .defaultSize(width: 560, height: 500)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Vérifier les mises à jour") {
-                    viewModel.checkForUpdates()
-                }
-                .keyboardShortcut("u", modifiers: [.command])
-                .disabled(!viewModel.isReadyToPlay || viewModel.isBusy)
-
                 Button("Afficher les logs") {
                     viewModel.isLogsSheetPresented = true
                 }

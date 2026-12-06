@@ -31,11 +31,17 @@ public struct LauncherConfiguration: Sendable, Equatable {
     public let templateArtifact: UpstreamArtifact
     public let engineArtifact: UpstreamArtifact
     public let winetricksScriptURL: URL
+    public let hoyoPlayInstallerURL: URL
     public let hoyoPlayPortalURL: URL
 
     public static let defaultWinetricksURL = URL(
         string:
             "https://raw.githubusercontent.com/Sikarugir-App/winetricks/refs/heads/sikarugir/src/winetricks"
+    )!
+
+    public static let defaultHoYoPlayInstallerURL = URL(
+        string:
+            "https://sg-public-api.hoyoverse.com/event/download_porter/link/hyg_global/official/pc_default"
     )!
 
     public static let pinnedTemplate = UpstreamArtifact(
@@ -69,6 +75,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
         templateArtifact: pinnedTemplate,
         engineArtifact: pinnedEngine,
         winetricksScriptURL: defaultWinetricksURL,
+        hoyoPlayInstallerURL: defaultHoYoPlayInstallerURL,
         hoyoPlayPortalURL: URL(string: "https://hoyoplay.hoyoverse.com")!
     )
 
@@ -81,6 +88,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
         templateArtifact: UpstreamArtifact = LauncherConfiguration.pinnedTemplate,
         engineArtifact: UpstreamArtifact = LauncherConfiguration.pinnedEngine,
         winetricksScriptURL: URL = LauncherConfiguration.defaultWinetricksURL,
+        hoyoPlayInstallerURL: URL = LauncherConfiguration.defaultHoYoPlayInstallerURL,
         hoyoPlayPortalURL: URL = URL(string: "https://hoyoplay.hoyoverse.com")!
     ) {
         self.wrapperName = wrapperName
@@ -91,6 +99,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
         self.templateArtifact = templateArtifact
         self.engineArtifact = engineArtifact
         self.winetricksScriptURL = winetricksScriptURL
+        self.hoyoPlayInstallerURL = hoyoPlayInstallerURL
         self.hoyoPlayPortalURL = hoyoPlayPortalURL
     }
 

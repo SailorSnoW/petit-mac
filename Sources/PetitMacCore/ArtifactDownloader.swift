@@ -2,12 +2,20 @@ import Foundation
 
 public enum DownloadError: LocalizedError {
     case invalidHTTPResponse(statusCode: Int)
+    case invalidWindowsExecutable
     case cancelled
+
+    public var isCancelled: Bool {
+        if case .cancelled = self { return true }
+        return false
+    }
 
     public var errorDescription: String? {
         switch self {
         case .invalidHTTPResponse(let statusCode):
             "Erreur serveur lors du téléchargement (HTTP \(statusCode))."
+        case .invalidWindowsExecutable:
+            "Le fichier téléchargé n'est pas un exécutable Windows (.exe) valide."
         case .cancelled:
             "Téléchargement annulé."
         }
@@ -18,6 +26,13 @@ public protocol ArtifactDownloading: Sendable {
     func download(
         artifact: UpstreamArtifact,
         to destinationURL: URL,
+        onProgress: @escaping @Sendable (DownloadProgress) -> Void
+    ) async throws -> URL
+
+    func downloadLatestExecutable(
+        from url: URL,
+        to destinationURL: URL,
+        expectedByteCount: Int64,
         onProgress: @escaping @Sendable (DownloadProgress) -> Void
     ) async throws -> URL
 }
@@ -76,6 +91,54 @@ public final class URLSessionArtifactDownloader: ArtifactDownloading, @unchecked
         }
 
         try ChecksumVerifier.verify(fileURL: destinationURL, expectedSHA256: artifact.sha256)
+        return destinationURL
+    }
+
+    public func downloadLatestExecutable(
+        from url: URL,
+        to destinationURL: URL,
+        expectedByteCount: Int64 = 230_000_000,
+        onProgress: @escaping @Sendable (DownloadProgress) -> Void
+    ) async throws -> URL {
+        let fileManager = FileManager.default
+        let directory = destinationURL.deletingLastPathComponent()
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        if fileManager.fileExists(atPath: destinationURL.path) {
+            try? fileManager.removeItem(at: destinationURL)
+        }
+
+        let coordinator = DownloadCoordinator(
+            destinationURL: destinationURL,
+            expectedTotalBytes: expectedByteCount,
+            onProgress: onProgress
+        )
+
+        let session = URLSession(
+            configuration: .ephemeral,
+            delegate: coordinator,
+            delegateQueue: nil
+        )
+        defer { session.finishTasksAndInvalidate() }
+
+        let task = session.downloadTask(with: url)
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                coordinator.start(continuation: continuation)
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
+
+        let handle = try FileHandle(forReadingFrom: destinationURL)
+        defer { try? handle.close() }
+        let header = try handle.read(upToCount: 2) ?? Data()
+        guard header.count == 2, header[0] == 0x4D, header[1] == 0x5A else {
+            try? fileManager.removeItem(at: destinationURL)
+            throw DownloadError.invalidWindowsExecutable
+        }
+
         return destinationURL
     }
 }

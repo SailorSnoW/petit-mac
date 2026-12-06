@@ -203,16 +203,57 @@ public struct SetupOrchestrator: Sendable {
                 .installHoYoPlay,
                 .completed(detail: "HoYoPlay détecté et lié")
             )
-        } else {
+            return inspector.inspectWrapper(at: wrapperURL)
+        }
+
+        let installerURL = cacheDirectory.appendingPathComponent("PetitPlanet_HoYoPlay_latest.exe")
+        do {
+            callbacks.onStepUpdate(
+                .installHoYoPlay,
+                .inProgress(progress: 0, detail: "Téléchargement du dernier HoYoPlay officiel…")
+            )
+            callbacks.onLog(
+                .info,
+                "Téléchargement du dernier installeur officiel HoYoPlay (Petit Planet)…"
+            )
+            _ = try await downloader.downloadLatestExecutable(
+                from: configuration.hoyoPlayInstallerURL,
+                to: installerURL,
+                expectedByteCount: 230_000_000
+            ) { progress in
+                callbacks.onDownloadProgress(.installHoYoPlay, progress)
+                callbacks.onStepUpdate(
+                    .installHoYoPlay,
+                    .inProgress(
+                        progress: progress.fractionCompleted * 0.75,
+                        detail: progress.formattedSummary
+                    )
+                )
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as DownloadError where error.isCancelled {
+            throw error
+        } catch {
+            callbacks.onLog(
+                .warning,
+                "Téléchargement auto HoYoPlay indisponible (\(error.localizedDescription)) — bascule en mode manuel."
+            )
             callbacks.onStepUpdate(
                 .installHoYoPlay,
                 .waitingForUser(
-                    detail: "Sélectionne ou télécharge l'installeur HoYoPlay officiel"
+                    detail: "Télécharge ou sélectionne l'installeur officiel HoYoPlay (.exe)"
                 )
             )
+            return updatedInspection
         }
 
-        return inspector.inspectWrapper(at: wrapperURL)
+        defer { try? FileManager.default.removeItem(at: installerURL) }
+        return try await runHoYoPlayInstaller(
+            installerURL: installerURL,
+            in: wrapperURL,
+            callbacks: callbacks
+        )
     }
 
     public func runHoYoPlayInstaller(
@@ -228,8 +269,8 @@ public struct SetupOrchestrator: Sendable {
         callbacks.onStepUpdate(
             .installHoYoPlay,
             .inProgress(
-                progress: 0.4,
-                detail: "Installeur HoYoPlay ouvert — suis les étapes puis ferme le launcher"
+                progress: 0.85,
+                detail: "Fenêtre HoYoPlay ouverte — installe puis ferme le launcher"
             )
         )
         callbacks.onLog(.command, "Sikarugir WSS-installer \(installerURL.lastPathComponent)")
