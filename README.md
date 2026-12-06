@@ -17,6 +17,10 @@ Lanceur macOS natif, open-source et non officiel permettant de configurer et lan
 direnv allow
 swift build
 swift test
+
+# Générer et lancer le bundle macOS .app
+sh scripts/bundle-app.sh debug
+open dist/PetitMac.app
 ```
 
 ## Vérifications locales

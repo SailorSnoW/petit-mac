@@ -1,31 +1,57 @@
+import AppKit
 import PetitMacCore
 import SwiftUI
 
 @main
 struct PetitMacApp: App {
-    private let configuration = LauncherConfiguration.defaultConfiguration
+    @State private var viewModel = LauncherViewModel()
+    @State private var islandController: StatusIslandController?
 
     var body: some Scene {
         WindowGroup("Petit Mac") {
-            ContentView(configuration: configuration)
+            MainWindowView(viewModel: viewModel)
+                .task {
+                    setupIslandIfNeeded()
+                }
+                .onChange(of: viewModel.showStatusIsland) { _, visible in
+                    islandController?.setVisible(visible)
+                }
         }
-        .windowResizability(.contentSize)
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 720, height: 720)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button(
+                    viewModel.showStatusIsland
+                        ? "Masquer l'îlot flottant" : "Afficher l'îlot flottant"
+                ) {
+                    viewModel.showStatusIsland.toggle()
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+
+                Button("Afficher les logs en direct") {
+                    viewModel.isLogsSheetPresented = true
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+            }
+        }
+
+        MenuBarExtra {
+            MenuBarStatusView(viewModel: viewModel)
+        } label: {
+            Label("Petit Mac", systemImage: viewModel.menuBarSymbolName)
+        }
+        .menuBarExtraStyle(.window)
     }
-}
 
-private struct ContentView: View {
-    let configuration: LauncherConfiguration
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Petit Mac")
-                .font(.title2.bold())
-            Text("Unofficial macOS launcher foundation for Petit Planet.")
-                .foregroundStyle(.secondary)
-            Text("Target wrapper: \(configuration.wrapperName)")
-                .font(.footnote.monospaced())
+    @MainActor
+    private func setupIslandIfNeeded() {
+        NSApp.setActivationPolicy(.regular)
+        if islandController == nil {
+            let controller = StatusIslandController(viewModel: viewModel)
+            islandController = controller
+            controller.setVisible(viewModel.showStatusIsland)
         }
-        .padding(24)
-        .frame(minWidth: 380)
     }
 }

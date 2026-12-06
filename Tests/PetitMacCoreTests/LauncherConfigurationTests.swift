@@ -1,3 +1,4 @@
+import Foundation
 import PetitMacCore
 import Testing
 
@@ -9,4 +10,16 @@ func defaultConfigurationTargetsHoYoPlayWithMSync() {
     #expect(config.launcherExecutablePath == "/Program Files/HoYoPlay/launcher.exe")
     #expect(config.enableMSync)
     #expect(!config.enableMetalHUD)
+}
+
+@Test
+func pinnedUpstreamArtifactsUseHTTPSAndValidSHA256() {
+    let config = LauncherConfiguration.defaultConfiguration
+
+    for artifact in [config.templateArtifact, config.engineArtifact] {
+        #expect(artifact.url.scheme == "https")
+        #expect(artifact.expectedByteCount > 0)
+        #expect(artifact.sha256.count == 64)
+        #expect(artifact.sha256.allSatisfy { $0.isHexDigit })
+    }
 }

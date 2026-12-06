@@ -1,0 +1,258 @@
+import Foundation
+
+public enum SetupStepID: String, CaseIterable, Identifiable, Sendable {
+    case systemCheck
+    case downloadTemplate
+    case downloadEngine
+    case assembleWrapper
+    case installVCRuntime
+    case installHoYoPlay
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .systemCheck:
+            "Vérification système"
+        case .downloadTemplate:
+            "Template Sikarugir"
+        case .downloadEngine:
+            "Moteur Wine 11 + DXMT"
+        case .assembleWrapper:
+            "Assemblage & Préfixe"
+        case .installVCRuntime:
+            "Visual C++ 2022"
+        case .installHoYoPlay:
+            "Installeur HoYoPlay"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .systemCheck:
+            "Apple Silicon, macOS 14.6+ et Rosetta 2"
+        case .downloadTemplate:
+            "Conteneur Sikarugir officiel (SHA-256 vérifié)"
+        case .downloadEngine:
+            "Wine 11.0 + DXMT natif Metal (sans D3DMetal)"
+        case .assembleWrapper:
+            "Création du préfixe Windows 10 + MSync"
+        case .installVCRuntime:
+            "Bibliothèques VC++ requises par HoYoPlay"
+        case .installHoYoPlay:
+            "Installation officielle & liaison launcher.exe"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .systemCheck:
+            "cpu"
+        case .downloadTemplate:
+            "shippingbox"
+        case .downloadEngine:
+            "sparkles.rectangle.stack"
+        case .assembleWrapper:
+            "wrench.and.screwdriver"
+        case .installVCRuntime:
+            "cube.transparent"
+        case .installHoYoPlay:
+            "gamecontroller"
+        }
+    }
+}
+
+public struct DownloadProgress: Sendable, Equatable {
+    public let bytesReceived: Int64
+    public let totalBytes: Int64
+    public let bytesPerSecond: Double
+
+    public init(bytesReceived: Int64, totalBytes: Int64, bytesPerSecond: Double) {
+        self.bytesReceived = bytesReceived
+        self.totalBytes = totalBytes
+        self.bytesPerSecond = bytesPerSecond
+    }
+
+    public var fractionCompleted: Double {
+        guard totalBytes > 0 else { return 0 }
+        return min(max(Double(bytesReceived) / Double(totalBytes), 0), 1)
+    }
+
+    public var formattedSummary: String {
+        let received = ByteCountFormatter.string(fromByteCount: bytesReceived, countStyle: .file)
+        let total = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+        if bytesPerSecond > 1024 {
+            let speed = ByteCountFormatter.string(
+                fromByteCount: Int64(bytesPerSecond),
+                countStyle: .file
+            )
+            return "\(received) / \(total) · \(speed)/s"
+        }
+        return "\(received) / \(total)"
+    }
+}
+
+public enum StepStatus: Sendable, Equatable {
+    case pending
+    case inProgress(progress: Double?, detail: String)
+    case waitingForUser(detail: String)
+    case completed(detail: String)
+    case failed(message: String)
+
+    public var isCompleted: Bool {
+        if case .completed = self { return true }
+        return false
+    }
+
+    public var isInProgress: Bool {
+        if case .inProgress = self { return true }
+        return false
+    }
+
+    public var isFailed: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+
+    public var numericProgress: Double {
+        switch self {
+        case .pending:
+            0
+        case .inProgress(let progress, _):
+            min(max(progress ?? 0.25, 0), 1)
+        case .waitingForUser:
+            0.7
+        case .completed:
+            1
+        case .failed:
+            0
+        }
+    }
+}
+
+public struct SetupStepState: Identifiable, Sendable, Equatable {
+    public let id: SetupStepID
+    public var status: StepStatus
+
+    public init(id: SetupStepID, status: StepStatus = .pending) {
+        self.id = id
+        self.status = status
+    }
+
+    public static func computeOverallProgress(for steps: [SetupStepState]) -> Double {
+        guard !steps.isEmpty else { return 0 }
+        let sum = steps.reduce(0.0) { partial, step in
+            partial + step.status.numericProgress
+        }
+        return min(max(sum / Double(steps.count), 0), 1)
+    }
+}
+
+public struct WrapperSettings: Sendable, Equatable {
+    public var bundleName: String
+    public var bundleIdentifier: String
+    public var programPath: String
+    public var enableMetalHUD: Bool
+    public var enableMSync: Bool
+    public var enableD3DMetal: Bool
+    public var enableDXVK: Bool
+
+    public init(
+        bundleName: String = "PetitPlanet",
+        bundleIdentifier: String = "dev.petitmac.PetitPlanet",
+        programPath: String = "/Program Files/HoYoPlay/launcher.exe",
+        enableMetalHUD: Bool = false,
+        enableMSync: Bool = true,
+        enableD3DMetal: Bool = false,
+        enableDXVK: Bool = false
+    ) {
+        self.bundleName = bundleName
+        self.bundleIdentifier = bundleIdentifier
+        self.programPath = programPath
+        self.enableMetalHUD = enableMetalHUD
+        self.enableMSync = enableMSync
+        self.enableD3DMetal = enableD3DMetal
+        self.enableDXVK = enableDXVK
+    }
+}
+
+public struct SystemStatus: Sendable, Equatable {
+    public let isAppleSilicon: Bool
+    public let macOSVersion: String
+    public let isMacOSSupported: Bool
+    public let isRosettaInstalled: Bool
+
+    public init(
+        isAppleSilicon: Bool,
+        macOSVersion: String,
+        isMacOSSupported: Bool,
+        isRosettaInstalled: Bool
+    ) {
+        self.isAppleSilicon = isAppleSilicon
+        self.macOSVersion = macOSVersion
+        self.isMacOSSupported = isMacOSSupported
+        self.isRosettaInstalled = isRosettaInstalled
+    }
+
+    public var isReady: Bool {
+        isMacOSSupported && (!isAppleSilicon || isRosettaInstalled)
+    }
+}
+
+public struct WrapperInspection: Sendable, Equatable {
+    public let wrapperURL: URL
+    public let exists: Bool
+    public let wineVersion: String?
+    public let hasPrefix: Bool
+    public let hasVCRuntime: Bool
+    public let hasHoYoPlay: Bool
+    public let settings: WrapperSettings?
+
+    public init(
+        wrapperURL: URL,
+        exists: Bool,
+        wineVersion: String?,
+        hasPrefix: Bool,
+        hasVCRuntime: Bool,
+        hasHoYoPlay: Bool,
+        settings: WrapperSettings?
+    ) {
+        self.wrapperURL = wrapperURL
+        self.exists = exists
+        self.wineVersion = wineVersion
+        self.hasPrefix = hasPrefix
+        self.hasVCRuntime = hasVCRuntime
+        self.hasHoYoPlay = hasHoYoPlay
+        self.settings = settings
+    }
+
+    public var isReadyToLaunch: Bool {
+        exists && wineVersion != nil && hasPrefix && hasHoYoPlay
+    }
+}
+
+public struct LogEntry: Identifiable, Sendable, Equatable {
+    public enum Level: String, Sendable {
+        case info
+        case command
+        case warning
+        case error
+    }
+
+    public let id: UUID
+    public let timestamp: Date
+    public let level: Level
+    public let message: String
+
+    public init(
+        id: UUID = UUID(),
+        timestamp: Date = Date(),
+        level: Level = .info,
+        message: String
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.level = level
+        self.message = message
+    }
+}
