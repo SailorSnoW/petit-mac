@@ -3,6 +3,49 @@ import Foundation
 import Observation
 import PetitMacCore
 
+enum LauncherMode: Equatable {
+    case welcome
+    case setup
+    case ready
+    case running
+}
+
+extension SetupStepID {
+    var friendlyTitle: String {
+        switch self {
+        case .systemCheck:
+            "Mac Compatibility"
+        case .downloadTemplate:
+            "App Container"
+        case .downloadEngine:
+            "Graphics & Wine Engine"
+        case .assembleWrapper:
+            "Game Environment"
+        case .installVCRuntime:
+            "Windows Libraries"
+        case .installHoYoPlay:
+            "HoYoPlay Launcher"
+        }
+    }
+
+    var friendlySubtitle: String {
+        switch self {
+        case .systemCheck:
+            "Checks macOS 14.6+ and Rosetta 2"
+        case .downloadTemplate:
+            "Open-source Sikarugir container (SHA-256 verified)"
+        case .downloadEngine:
+            "Wine 11 + native Metal DXMT (SHA-256 verified)"
+        case .assembleWrapper:
+            "Creates an isolated Windows environment on your Mac"
+        case .installVCRuntime:
+            "Visual C++ libraries required by HoYoPlay"
+        case .installHoYoPlay:
+            "Official HoYoPlay client for Petit Planet"
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class LauncherViewModel {
@@ -21,6 +64,8 @@ final class LauncherViewModel {
     var isLogsSheetPresented = false
     var isSettingsPopoverPresented = false
     var isFileImporterPresented = false
+    var isResetConfirmationPresented = false
+    var showWelcomeStepsDisclosure = false
     var errorBanner: String?
 
     var enableMetalHUD = false
@@ -40,6 +85,63 @@ final class LauncherViewModel {
         syncStepsFromInspection()
     }
 
+    var launcherMode: LauncherMode {
+        if isGameRunning {
+            return .running
+        }
+        if isReadyToPlay {
+            return .ready
+        }
+        if isWorking || hasStartedSetup {
+            return .setup
+        }
+        return .welcome
+    }
+
+    var hasStartedSetup: Bool {
+        if wrapperInspection.exists {
+            return true
+        }
+        return steps.contains { step in
+            guard step.id != .systemCheck else { return false }
+            switch step.status {
+            case .pending:
+                return false
+            case .inProgress, .waitingForUser, .completed, .failed:
+                return true
+            }
+        }
+    }
+
+    var shouldShowHoYoPlayCard: Bool {
+        guard !isReadyToPlay,
+            let step = steps.first(where: { $0.id == .installHoYoPlay })
+        else { return false }
+
+        switch step.status {
+        case .waitingForUser, .failed:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var isWaitingForHoYoPlayWindow: Bool {
+        guard isWorking,
+            let step = steps.first(where: { $0.id == .installHoYoPlay }),
+            case .inProgress(let progress, _) = step.status
+        else { return false }
+        return (progress ?? 0) >= 0.8
+    }
+
+    var needsRosettaInstall: Bool {
+        systemStatus.isAppleSilicon && !systemStatus.isRosettaInstalled
+    }
+
+    var hasLogErrors: Bool {
+        logs.contains { $0.level == .error }
+    }
+
     var overallProgress: Double {
         if isUpdatingEngine {
             return updateProgress
@@ -49,6 +151,10 @@ final class LauncherViewModel {
 
     var overallPercentText: String {
         "\(Int((overallProgress * 100).rounded()))%"
+    }
+
+    var completedStepCount: Int {
+        steps.filter { $0.status.isCompleted }.count
     }
 
     var isReadyToPlay: Bool {
@@ -69,6 +175,33 @@ final class LauncherViewModel {
         isWorking || isUpdatingEngine
     }
 
+    var runtimeSummaryText: String {
+        let wine = shortWineVersionLabel
+        let sync = enableMSync ? "MSync" : "ESync"
+        return "\(wine) · DXMT · \(sync)"
+    }
+
+    var shortWineVersionLabel: String {
+        guard let raw = wrapperInspection.wineVersion else { return "Wine 11" }
+        let numbers = raw.matches(of: /\d+/).map { String($0.output) }
+        if numbers.count >= 2 {
+            return "Wine \(numbers[0]).\(numbers[1])"
+        }
+        if let first = numbers.first {
+            return "Wine \(first)"
+        }
+        return raw
+    }
+
+    var abbreviatedWrapperPath: String {
+        let path = wrapperInspection.wrapperURL.path
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path.hasPrefix(home) {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
+    }
+
     var activeStep: SetupStepState? {
         steps.first(where: { $0.status.isInProgress })
             ?? steps.first(where: {
@@ -80,23 +213,29 @@ final class LauncherViewModel {
 
     var headlineStatus: String {
         if isGameRunning {
-            return "Playing"
+            return "Playing Petit Planet"
         }
         if isUpdatingEngine {
             return "Updating Engine"
         }
         if let active = activeStep {
-            return active.id.title
+            return active.id.friendlyTitle
         }
         if isReadyToPlay {
             return "Ready to Play"
         }
-        return "Ready to Install"
+        if !systemStatus.isMacOSSupported {
+            return "macOS Update Required"
+        }
+        if needsRosettaInstall {
+            return "Rosetta 2 Required"
+        }
+        return "Ready to Set Up"
     }
 
     var subheadlineStatus: String {
         if isGameRunning {
-            return "Wine 11 · DXMT · MSync"
+            return runtimeSummaryText
         }
         if isUpdatingEngine, let text = updateStatusText {
             return text
@@ -110,13 +249,13 @@ final class LauncherViewModel {
             case .failed(let message):
                 return message
             case .pending:
-                return active.id.subtitle
+                return active.id.friendlySubtitle
             }
         }
         if isReadyToPlay {
-            return wrapperInspection.wineVersion ?? "Wine 11 · DXMT · MSync"
+            return runtimeSummaryText
         }
-        return "Automatic Wine 11 + DXMT setup"
+        return "Guided Wine 11 + DXMT setup"
     }
 
     var menuBarSymbolName: String {
@@ -139,6 +278,10 @@ final class LauncherViewModel {
         }
     }
 
+    func recheckDownloadsFolder() {
+        detectedInstallerURL = inspector.detectInstallerInDownloads()
+    }
+
     func resetManagedInstallation() {
         guard !isBusy && !isGameRunning else { return }
         let managedURL = LauncherConfiguration.managedWrapperURL()
@@ -146,7 +289,9 @@ final class LauncherViewModel {
         try? FileManager.default.removeItem(at: managedURL)
         try? FileManager.default.removeItem(at: cacheURL)
         wrapperInspection = inspector.inspectManagedWrapper()
+        detectedInstallerURL = inspector.detectInstallerInDownloads()
         errorBanner = nil
+        showWelcomeStepsDisclosure = false
         syncSettingsFromInspection()
         syncStepsFromInspection()
         appendLog(.info, "PetitMac installation and cache reset.")
@@ -372,8 +517,11 @@ final class LauncherViewModel {
     }
 
     func copyLogsToPasteboard() {
-        let content = logs.map { "[\($0.level.rawValue.uppercased())] \($0.message)" }
-            .joined(separator: "\n")
+        let formatter = Self.logTimestampFormatter
+        let content = logs.map {
+            "\(formatter.string(from: $0.timestamp)) [\($0.level.rawValue.uppercased())] \($0.message)"
+        }
+        .joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(content, forType: .string)
     }
@@ -384,6 +532,12 @@ final class LauncherViewModel {
             mainWindow.makeKeyAndOrderFront(nil)
         }
     }
+
+    private static let logTimestampFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
 
     private func persistCurrentSettings(logMessage: String) {
         guard wrapperInspection.exists else { return }
@@ -470,15 +624,15 @@ final class LauncherViewModel {
         }
 
         if wrapperInspection.exists && wrapperInspection.wineVersion != nil {
-            updateStep(.downloadTemplate, status: .completed(detail: "Sikarugir template ready"))
+            updateStep(.downloadTemplate, status: .completed(detail: "Sikarugir container ready"))
             updateStep(
                 .downloadEngine,
-                status: .completed(detail: wrapperInspection.wineVersion ?? "Wine 11 · DXMT")
+                status: .completed(detail: shortWineVersionLabel + " · DXMT")
             )
             updateStep(
                 .assembleWrapper,
                 status: wrapperInspection.hasPrefix
-                    ? .completed(detail: "Windows 10 prefix · DXMT + MSync")
+                    ? .completed(detail: "Windows environment ready")
                     : .pending
             )
         } else {
@@ -490,12 +644,19 @@ final class LauncherViewModel {
         updateStep(
             .installVCRuntime,
             status: wrapperInspection.hasVCRuntime
-                ? .completed(detail: "vcruntime140.dll installed")
+                ? .completed(detail: "Visual C++ 2022 installed")
                 : .pending
         )
 
         if wrapperInspection.hasHoYoPlay {
-            updateStep(.installHoYoPlay, status: .completed(detail: "HoYoPlay linked and ready"))
+            updateStep(.installHoYoPlay, status: .completed(detail: "HoYoPlay ready"))
+        } else if wrapperInspection.exists && wrapperInspection.hasPrefix {
+            updateStep(
+                .installHoYoPlay,
+                status: .waitingForUser(
+                    detail: "Download or select the official HoYoPlay installer (.exe)"
+                )
+            )
         } else {
             updateStep(.installHoYoPlay, status: .pending)
         }

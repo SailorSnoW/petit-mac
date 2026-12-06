@@ -1,47 +1,39 @@
+import AppKit
 import PetitMacCore
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct MainWindowView: View {
     @Bindable var viewModel: LauncherViewModel
-    @State private var isDropTargeted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            LauncherBackdrop()
+            LauncherBackdrop(accentGlow: backdropAccentGlow)
 
-            AdaptiveGlassContainer(spacing: 14) {
-                VStack(spacing: 14) {
-                    headerRow
+            VStack(spacing: 12) {
+                headerRow
 
-                    if let error = viewModel.errorBanner {
-                        errorBannerView(error)
-                    }
-
-                    if viewModel.isReadyToPlay {
-                        readyCard
-                    } else {
-                        setupStepsCard
-                        if shouldShowHoYoPlayCard {
-                            hoyoPlayCard
-                        }
-                    }
-
-                    Spacer(minLength: 0)
-
-                    actionBar
-
-                    Text(
-                        "Unofficial community launcher (GPL-3.0) · Not affiliated with HoYoverse"
-                    )
-                    .font(.caption2)
-                    .foregroundStyle(PetitStyle.inkSecondary.opacity(0.75))
+                if let error = viewModel.errorBanner {
+                    errorBannerView(error)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-                .padding(20)
+
+                stageContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if viewModel.launcherMode == .welcome || viewModel.launcherMode == .setup {
+                    setupActionBar
+                }
+
+                footerNotice
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 14)
         }
         .preferredColorScheme(.dark)
-        .frame(minWidth: 540, idealWidth: 560, minHeight: 470, idealHeight: 500)
+        .frame(minWidth: 540, idealWidth: 580, minHeight: 540, idealHeight: 580)
         .sheet(isPresented: $viewModel.isLogsSheetPresented) {
             LogsSheetView(viewModel: viewModel)
         }
@@ -54,58 +46,113 @@ struct MainWindowView: View {
                 viewModel.runHoYoPlayInstaller(installerURL: url)
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: viewModel.overallProgress)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: viewModel.isBusy)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: viewModel.isReadyToPlay)
+        .confirmationDialog(
+            "Reset Petit Mac Installation?",
+            isPresented: $viewModel.isResetConfirmationPresented,
+            titleVisibility: .visible
+        ) {
+            Button("Reset Installation", role: .destructive) {
+                viewModel.resetManagedInstallation()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "This removes PetitPlanet.app, cached downloads, and any HoYoPlay or game files stored inside it. You will need to run setup again."
+            )
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+        ) { _ in
+            viewModel.recheckDownloadsFolder()
+        }
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.86),
+            value: viewModel.launcherMode
+        )
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86),
+            value: viewModel.errorBanner
+        )
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.25),
+            value: viewModel.overallProgress
+        )
     }
 
-    private var shouldShowHoYoPlayCard: Bool {
-        guard !viewModel.isReadyToPlay,
-            let step = viewModel.steps.first(where: { $0.id == .installHoYoPlay })
-        else { return false }
+    private var backdropAccentGlow: Color {
+        switch viewModel.launcherMode {
+        case .running:
+            PetitStyle.meadowGreen
+        case .ready:
+            PetitStyle.starseaBlue
+        case .setup:
+            PetitStyle.starAmber
+        case .welcome:
+            PetitStyle.starseaBlue
+        }
+    }
 
-        switch step.status {
-        case .waitingForUser, .failed:
-            return true
-        default:
-            return false
+    @ViewBuilder
+    private var stageContent: some View {
+        switch viewModel.launcherMode {
+        case .welcome:
+            WelcomeSetupView(viewModel: viewModel)
+        case .setup:
+            SetupProgressView(viewModel: viewModel)
+        case .ready, .running:
+            ReadyPlayView(viewModel: viewModel)
         }
     }
 
     private var headerRow: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Text("✦")
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(PetitStyle.starGold)
-                Text("Petit Planet")
+            HStack(spacing: 9) {
+                PetitPlanetEmblem(size: 24, isActive: viewModel.isGameRunning)
+
+                Text("Petit Mac")
                     .font(.system(.title3, design: .rounded, weight: .bold))
                     .foregroundStyle(PetitStyle.inkPrimary)
+
                 statusBadge
             }
 
             Spacer()
 
-            HStack(spacing: 8) {
-                Button {
-                    viewModel.isLogsSheetPresented = true
-                } label: {
-                    Image(systemName: "terminal")
-                        .foregroundStyle(PetitStyle.inkPrimary)
-                }
-                .adaptiveGlassButton()
-                .help("Live Logs (⌘⇧L)")
+            AdaptiveGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        viewModel.isLogsSheetPresented = true
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "terminal")
+                                .foregroundStyle(PetitStyle.inkPrimary)
+                            if viewModel.hasLogErrors {
+                                Circle()
+                                    .fill(PetitStyle.coral)
+                                    .frame(width: 6, height: 6)
+                                    .offset(x: 3, y: -3)
+                            }
+                        }
+                    }
+                    .adaptiveGlassButton()
+                    .help("Activity Logs (⌘⇧L)")
+                    .accessibilityLabel("Show Activity Logs")
 
-                Button {
-                    viewModel.isSettingsPopoverPresented.toggle()
-                } label: {
-                    Image(systemName: "gearshape.fill")
-                        .foregroundStyle(PetitStyle.inkPrimary)
-                }
-                .adaptiveGlassButton()
-                .help("Options")
-                .popover(isPresented: $viewModel.isSettingsPopoverPresented, arrowEdge: .bottom) {
-                    SettingsPopoverView(viewModel: viewModel)
+                    Button {
+                        viewModel.isSettingsPopoverPresented.toggle()
+                    } label: {
+                        Image(systemName: "gearshape.fill")
+                            .foregroundStyle(PetitStyle.inkPrimary)
+                    }
+                    .adaptiveGlassButton()
+                    .help("Options (⌘,)")
+                    .accessibilityLabel("Open Options")
+                    .popover(
+                        isPresented: $viewModel.isSettingsPopoverPresented,
+                        arrowEdge: .bottom
+                    ) {
+                        SettingsPopoverView(viewModel: viewModel)
+                    }
                 }
             }
         }
@@ -119,6 +166,10 @@ struct MainWindowView: View {
                 PetitStyle.starGold
             } else if viewModel.isReadyToPlay {
                 PetitStyle.meadowGreen
+            } else if !viewModel.systemStatus.isMacOSSupported {
+                PetitStyle.coral
+            } else if viewModel.needsRosettaInstall {
+                PetitStyle.starAmber
             } else {
                 PetitStyle.starseaBlue
             }
@@ -129,11 +180,15 @@ struct MainWindowView: View {
             } else if viewModel.isUpdatingEngine {
                 "Updating"
             } else if viewModel.isWorking {
-                "Installing"
+                "Setting Up"
             } else if viewModel.isReadyToPlay {
                 "Ready"
+            } else if !viewModel.systemStatus.isMacOSSupported {
+                "Unsupported"
+            } else if viewModel.needsRosettaInstall {
+                "Needs Rosetta"
             } else {
-                "macOS"
+                "Setup"
             }
 
         return HStack(spacing: 5) {
@@ -146,257 +201,129 @@ struct MainWindowView: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .adaptiveGlassCapsule(tint: color.opacity(0.22), borderColor: color.opacity(0.45))
+        .adaptiveGlassCapsule(tint: color.opacity(0.20), borderColor: color.opacity(0.42))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Status: \(label)")
     }
 
     private func errorBannerView(_ message: String) -> some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(PetitStyle.coral)
+
             Text(message)
                 .font(.caption)
                 .foregroundStyle(PetitStyle.inkPrimary)
-                .lineLimit(2)
-            Spacer()
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 4)
+
+            Button("Logs") {
+                viewModel.isLogsSheetPresented = true
+            }
+            .adaptiveGlassButton()
+            .controlSize(.mini)
+
             Button {
                 viewModel.errorBanner = nil
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption2.weight(.bold))
+                    .foregroundStyle(PetitStyle.inkSecondary)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss error")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .adaptiveGlassCard(
             cornerRadius: 14,
-            tint: PetitStyle.coral.opacity(0.22),
-            borderColor: PetitStyle.coral.opacity(0.5)
+            tint: PetitStyle.coral.opacity(0.20),
+            borderColor: PetitStyle.coral.opacity(0.50)
         )
     }
 
-    private var readyCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Image(
-                    systemName: viewModel.isGameRunning ? "play.circle.fill" : "checkmark.seal.fill"
-                )
-                .font(.system(size: 28))
-                .foregroundStyle(PetitStyle.meadowGreen)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(viewModel.isGameRunning ? "Petit Planet is running" : "Ready to Launch")
-                        .font(.system(.headline, design: .rounded, weight: .bold))
-                        .foregroundStyle(PetitStyle.inkPrimary)
-                    Text(
-                        "\(viewModel.wrapperInspection.wineVersion ?? "Wine 11") · DXMT · \(viewModel.enableMSync ? "MSync" : "ESync")"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(PetitStyle.inkSecondary)
-                }
-
-                Spacer()
-            }
-
-            if viewModel.isUpdatingEngine {
-                Divider().opacity(0.3)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(viewModel.updateStatusText ?? "Updating engine…")
-                            .font(.caption)
-                            .foregroundStyle(PetitStyle.inkSecondary)
-                        Spacer()
-                        Text(viewModel.overallPercentText)
-                            .font(.caption.monospacedDigit().weight(.bold))
-                            .foregroundStyle(PetitStyle.starGold)
-                    }
-                    ProgressView(value: viewModel.updateProgress)
-                        .tint(PetitStyle.starGold)
-                }
-            } else if viewModel.needsEngineUpgrade {
-                Divider().opacity(0.3)
-
-                HStack(spacing: 10) {
-                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
-                        .foregroundStyle(PetitStyle.starGold)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Engine update available")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(PetitStyle.inkPrimary)
-                        Text(
-                            "Wine Sikarugir \(viewModel.pinnedEngineArtifact.version) · prefix and game preserved"
-                        )
-                        .font(.caption2)
-                        .foregroundStyle(PetitStyle.inkSecondary)
-                    }
-                    Spacer()
-                    Button("Update") {
-                        viewModel.installPinnedEngineUpgrade()
-                    }
-                    .adaptiveGlassButton()
-                    .controlSize(.small)
-                    .disabled(viewModel.isGameRunning)
-                }
-            }
-        }
-        .padding(18)
-        .adaptiveGlassCard(cornerRadius: 20, tint: PetitStyle.surface.opacity(0.32))
-    }
-
-    private var setupStepsCard: some View {
-        VStack(spacing: 8) {
-            ForEach(viewModel.steps) { step in
-                StepRowView(step: step)
-            }
-        }
-        .padding(14)
-        .adaptiveGlassCard(cornerRadius: 20, tint: PetitStyle.surface.opacity(0.3))
-    }
-
-    private var hoyoPlayCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("HoYoPlay Installer (.exe)")
-                    .font(.system(.subheadline, design: .rounded, weight: .bold))
-                    .foregroundStyle(PetitStyle.inkPrimary)
-                Spacer()
-                Button("hoyoplay.hoyoverse.com") {
-                    viewModel.openHoYoPlayPortal()
-                }
-                .adaptiveGlassButton()
-                .controlSize(.small)
-            }
-
-            HStack(spacing: 8) {
-                if let detected = viewModel.detectedInstallerURL {
-                    Button {
-                        viewModel.runHoYoPlayInstaller(installerURL: detected)
-                    } label: {
-                        Label("Use \(detected.lastPathComponent)", systemImage: "sparkles")
-                    }
-                    .adaptiveGlassProminentButton()
-                    .tint(PetitStyle.starAmber)
-                    .controlSize(.small)
-                    .disabled(viewModel.isBusy)
-                }
-
-                Button("Choose .exe…") {
-                    viewModel.isFileImporterPresented = true
-                }
-                .adaptiveGlassButton()
-                .controlSize(.small)
-                .disabled(viewModel.isBusy)
-
-                Spacer()
-
-                Text("or drop here")
-                    .font(.caption2)
-                    .foregroundStyle(PetitStyle.inkSecondary)
-            }
-        }
-        .padding(14)
-        .adaptiveGlassCard(
-            cornerRadius: 16,
-            tint: isDropTargeted
-                ? PetitStyle.starGold.opacity(0.28) : PetitStyle.starAmber.opacity(0.14),
-            borderColor: isDropTargeted ? PetitStyle.starGold : PetitStyle.starAmber.opacity(0.45)
-        )
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            guard let provider = providers.first else { return false }
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url, url.pathExtension.lowercased() == "exe" else { return }
-                Task { @MainActor in
-                    viewModel.runHoYoPlayInstaller(installerURL: url)
-                }
-            }
-            return true
-        }
-    }
-
-    private var actionBar: some View {
+    private var setupActionBar: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Text(viewModel.headlineStatus)
                         .font(.system(.subheadline, design: .rounded, weight: .bold))
                         .foregroundStyle(PetitStyle.inkPrimary)
-                    if viewModel.isBusy || !viewModel.isReadyToPlay {
+                        .lineLimit(1)
+
+                    if viewModel.launcherMode == .setup {
                         Text(viewModel.overallPercentText)
                             .font(.caption.monospacedDigit().weight(.bold))
                             .foregroundStyle(PetitStyle.starGold)
                     }
                 }
 
-                if viewModel.isBusy || !viewModel.isReadyToPlay {
+                if viewModel.launcherMode == .setup {
                     ProgressView(value: viewModel.overallProgress)
                         .tint(PetitStyle.starGold)
                         .progressViewStyle(.linear)
                 } else {
-                    Text(viewModel.subheadlineStatus)
+                    Text(welcomeActionSubtitle)
                         .font(.caption)
                         .foregroundStyle(PetitStyle.inkSecondary)
                         .lineLimit(1)
                 }
             }
 
-            HStack(spacing: 8) {
-                if !viewModel.systemStatus.isRosettaInstalled
-                    && viewModel.systemStatus.isAppleSilicon
-                {
-                    Button("Rosetta 2") {
-                        viewModel.installRosetta()
-                    }
-                    .adaptiveGlassButton()
-                }
+            Spacer(minLength: 6)
 
-                if viewModel.isBusy {
-                    Button("Cancel", role: .destructive) {
-                        viewModel.cancelCurrentTask()
+            AdaptiveGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    if viewModel.isBusy {
+                        Button("Cancel", role: .destructive) {
+                            viewModel.cancelCurrentTask()
+                        }
+                        .adaptiveGlassButton()
                     }
-                    .adaptiveGlassButton()
-                }
 
-                primaryActionButton
+                    setupPrimaryButton
+                }
             }
+            .layoutPriority(1)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .adaptiveGlassCard(cornerRadius: 22, tint: PetitStyle.surface.opacity(0.38))
+        .adaptiveGlassCard(cornerRadius: 18, tint: PetitStyle.surface.opacity(0.42))
+    }
+
+    private var welcomeActionSubtitle: String {
+        if !viewModel.systemStatus.isMacOSSupported {
+            return "Update macOS to 14.6 or later to continue"
+        }
+        if viewModel.needsRosettaInstall {
+            return "Required once on Apple Silicon Macs"
+        }
+        return "Automatic download and setup — a few minutes"
     }
 
     @ViewBuilder
-    private var primaryActionButton: some View {
-        if viewModel.isGameRunning {
+    private var setupPrimaryButton: some View {
+        if viewModel.needsRosettaInstall && !viewModel.isBusy {
             Button {
-                viewModel.stopGame()
+                viewModel.installRosetta()
             } label: {
-                Label("Stop", systemImage: "stop.fill")
-                    .font(.system(.headline, design: .rounded, weight: .bold))
+                Label("Install Rosetta 2", systemImage: "arrow.down.circle.fill")
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .foregroundStyle(PetitStyle.ctaInk)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)
             }
             .adaptiveGlassProminentButton()
-            .tint(PetitStyle.coral)
-        } else if viewModel.isReadyToPlay {
-            Button {
-                viewModel.launchGame()
-            } label: {
-                Label("Launch", systemImage: "play.fill")
-                    .font(.system(.headline, design: .rounded, weight: .bold))
-                    .foregroundStyle(PetitStyle.ctaInk)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 4)
-            }
-            .adaptiveGlassProminentButton()
             .tint(PetitStyle.starGold)
-            .disabled(viewModel.isBusy)
-        } else if shouldShowHoYoPlayCard, let installer = viewModel.detectedInstallerURL {
+            .disabled(!viewModel.systemStatus.isMacOSSupported)
+        } else if viewModel.shouldShowHoYoPlayCard, let installer = viewModel.detectedInstallerURL {
             Button {
                 viewModel.runHoYoPlayInstaller(installerURL: installer)
             } label: {
                 Label("Install HoYoPlay", systemImage: "arrow.down.app.fill")
-                    .font(.system(.headline, design: .rounded, weight: .bold))
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
                     .foregroundStyle(PetitStyle.ctaInk)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)
@@ -409,256 +336,36 @@ struct MainWindowView: View {
                 viewModel.startAutomatedSetup()
             } label: {
                 Label(
-                    viewModel.isWorking ? "Installing…" : "Install",
+                    setupButtonTitle,
                     systemImage: viewModel.isWorking ? "hourglass" : "arrow.down.circle.fill"
                 )
-                .font(.system(.headline, design: .rounded, weight: .bold))
+                .font(.system(.subheadline, design: .rounded, weight: .bold))
                 .foregroundStyle(PetitStyle.ctaInk)
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 4)
             }
             .adaptiveGlassProminentButton()
             .tint(PetitStyle.starGold)
-            .disabled(viewModel.isBusy)
+            .disabled(viewModel.isBusy || !viewModel.systemStatus.isMacOSSupported)
         }
     }
-}
 
-private struct StepRowView: View {
-    let step: SetupStepState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 10) {
-                iconView
-                    .frame(width: 18, height: 18)
-
-                Text(step.id.title)
-                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                    .foregroundStyle(PetitStyle.inkPrimary)
-
-                Spacer()
-
-                Text(detailText)
-                    .font(.caption2)
-                    .foregroundStyle(detailColor)
-                    .lineLimit(1)
-            }
-
-            if case .inProgress(let progress, _) = step.status {
-                if let progress {
-                    ProgressView(value: progress)
-                        .tint(PetitStyle.starGold)
-                        .progressViewStyle(.linear)
-                } else {
-                    ProgressView()
-                        .tint(PetitStyle.starGold)
-                        .progressViewStyle(.linear)
-                }
-            }
+    private var setupButtonTitle: String {
+        if viewModel.isWorking {
+            return "Setting Up…"
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(
-                    step.status.isInProgress
-                        ? PetitStyle.starGold.opacity(0.14)
-                        : PetitStyle.surfaceTint.opacity(0.38)
-                )
+        if viewModel.hasStartedSetup {
+            return "Continue Setup"
+        }
+        return "Set Up Petit Planet"
+    }
+
+    private var footerNotice: some View {
+        Text(
+            "Unofficial community tool — not affiliated with HoYoverse / Cognosphere · GPL-3.0"
         )
-    }
-
-    @ViewBuilder
-    private var iconView: some View {
-        switch step.status {
-        case .pending:
-            Image(systemName: step.id.systemImage)
-                .font(.caption)
-                .foregroundStyle(PetitStyle.inkSecondary)
-        case .inProgress:
-            ProgressView()
-                .controlSize(.mini)
-        case .waitingForUser:
-            Image(systemName: "hand.tap.fill")
-                .font(.caption)
-                .foregroundStyle(PetitStyle.starAmber)
-        case .completed:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(PetitStyle.meadowGreen)
-        case .failed:
-            Image(systemName: "xmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(PetitStyle.coral)
-        }
-    }
-
-    private var detailText: String {
-        switch step.status {
-        case .pending:
-            "Pending"
-        case .inProgress(_, let detail),
-            .waitingForUser(let detail),
-            .completed(let detail):
-            detail
-        case .failed(let message):
-            message
-        }
-    }
-
-    private var detailColor: Color {
-        switch step.status {
-        case .failed:
-            PetitStyle.coral
-        case .waitingForUser:
-            PetitStyle.starAmber
-        case .inProgress:
-            PetitStyle.starGold
-        default:
-            PetitStyle.inkSecondary
-        }
-    }
-}
-
-private struct SettingsPopoverView: View {
-    @Bindable var viewModel: LauncherViewModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Options")
-                .font(.system(.headline, design: .rounded, weight: .bold))
-
-            Text(viewModel.wrapperInspection.wrapperURL.path)
-                .font(.caption2.monospaced())
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .lineLimit(2)
-
-            Divider()
-
-            Toggle(
-                "Metal Performance HUD (FPS)",
-                isOn: Binding(
-                    get: { viewModel.enableMetalHUD },
-                    set: { viewModel.updateMetalHUD($0) }
-                )
-            )
-            .disabled(!viewModel.wrapperInspection.exists || viewModel.isBusy)
-
-            Toggle(
-                "MSync",
-                isOn: Binding(
-                    get: { viewModel.enableMSync },
-                    set: { viewModel.updateMSync($0) }
-                )
-            )
-            .disabled(!viewModel.wrapperInspection.exists || viewModel.isBusy)
-
-            Divider()
-
-            HStack(spacing: 8) {
-                Button {
-                    viewModel.revealWrapperInFinder()
-                } label: {
-                    Label("Finder", systemImage: "folder")
-                }
-                .adaptiveGlassButton()
-                .controlSize(.small)
-
-                Button {
-                    viewModel.refreshState()
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .adaptiveGlassButton()
-                .controlSize(.small)
-                .disabled(viewModel.isBusy)
-            }
-
-            Button(role: .destructive) {
-                viewModel.resetManagedInstallation()
-                viewModel.isSettingsPopoverPresented = false
-            } label: {
-                Label("Reset PetitMac", systemImage: "trash")
-                    .frame(maxWidth: .infinity)
-            }
-            .adaptiveGlassButton()
-            .controlSize(.small)
-            .disabled(viewModel.isBusy || viewModel.isGameRunning)
-        }
-        .padding(16)
-        .frame(width: 280)
-    }
-}
-
-private struct LogsSheetView: View {
-    @Bindable var viewModel: LauncherViewModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Label("Logs", systemImage: "terminal")
-                    .font(.system(.headline, design: .rounded, weight: .bold))
-                Spacer()
-                Button("Copy") {
-                    viewModel.copyLogsToPasteboard()
-                }
-                .adaptiveGlassButton()
-                Button("Clear") {
-                    viewModel.clearLogs()
-                }
-                .adaptiveGlassButton()
-                Button("Close") {
-                    dismiss()
-                }
-                .adaptiveGlassProminentButton()
-            }
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        if viewModel.logs.isEmpty {
-                            Text("No logs yet.")
-                                .foregroundStyle(.secondary)
-                                .font(.caption)
-                                .padding()
-                        } else {
-                            ForEach(viewModel.logs) { entry in
-                                Text("[\(entry.level.rawValue.uppercased())] \(entry.message)")
-                                    .font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(color(for: entry.level))
-                                    .textSelection(.enabled)
-                                    .id(entry.id)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                }
-                .background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 12))
-                .onChange(of: viewModel.logs.count) { _, _ in
-                    if let last = viewModel.logs.last {
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
-                }
-            }
-        }
-        .padding(20)
-        .frame(minWidth: 520, minHeight: 340)
-    }
-
-    private func color(for level: LogEntry.Level) -> Color {
-        switch level {
-        case .info:
-            PetitStyle.inkPrimary
-        case .command:
-            PetitStyle.starseaBlue
-        case .warning:
-            PetitStyle.starAmber
-        case .error:
-            PetitStyle.coral
-        }
+        .font(.caption2)
+        .foregroundStyle(PetitStyle.inkMuted)
+        .multilineTextAlignment(.center)
     }
 }
