@@ -30,7 +30,13 @@ public struct LauncherConfiguration: Sendable, Equatable {
     public let enableMSync: Bool
     public let templateArtifact: UpstreamArtifact
     public let engineArtifact: UpstreamArtifact
+    public let winetricksScriptURL: URL
     public let hoyoPlayPortalURL: URL
+
+    public static let defaultWinetricksURL = URL(
+        string:
+            "https://raw.githubusercontent.com/Sikarugir-App/winetricks/refs/heads/sikarugir/src/winetricks"
+    )!
 
     public static let pinnedTemplate = UpstreamArtifact(
         name: "Template-1.0.29.tar.xz",
@@ -62,6 +68,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
         enableMSync: true,
         templateArtifact: pinnedTemplate,
         engineArtifact: pinnedEngine,
+        winetricksScriptURL: defaultWinetricksURL,
         hoyoPlayPortalURL: URL(string: "https://hoyoplay.hoyoverse.com")!
     )
 
@@ -73,6 +80,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
         enableMSync: Bool,
         templateArtifact: UpstreamArtifact = LauncherConfiguration.pinnedTemplate,
         engineArtifact: UpstreamArtifact = LauncherConfiguration.pinnedEngine,
+        winetricksScriptURL: URL = LauncherConfiguration.defaultWinetricksURL,
         hoyoPlayPortalURL: URL = URL(string: "https://hoyoplay.hoyoverse.com")!
     ) {
         self.wrapperName = wrapperName
@@ -82,6 +90,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
         self.enableMSync = enableMSync
         self.templateArtifact = templateArtifact
         self.engineArtifact = engineArtifact
+        self.winetricksScriptURL = winetricksScriptURL
         self.hoyoPlayPortalURL = hoyoPlayPortalURL
     }
 

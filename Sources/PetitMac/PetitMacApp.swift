@@ -5,30 +5,23 @@ import SwiftUI
 @main
 struct PetitMacApp: App {
     @State private var viewModel = LauncherViewModel()
-    @State private var islandController: StatusIslandController?
 
     var body: some Scene {
         WindowGroup("Petit Mac") {
             MainWindowView(viewModel: viewModel)
                 .task {
-                    setupIslandIfNeeded()
-                }
-                .onChange(of: viewModel.showStatusIsland) { _, visible in
-                    islandController?.setVisible(visible)
+                    NSApp.setActivationPolicy(.regular)
                 }
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 720, height: 720)
+        .defaultSize(width: 940, height: 620)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button(
-                    viewModel.showStatusIsland
-                        ? "Masquer l'îlot flottant" : "Afficher l'îlot flottant"
-                ) {
-                    viewModel.showStatusIsland.toggle()
+                Button("Changer de thème (\(viewModel.theme.label))") {
+                    viewModel.toggleTheme()
                 }
-                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .keyboardShortcut("t", modifiers: [.command, .shift])
 
                 Button("Afficher les logs en direct") {
                     viewModel.isLogsSheetPresented = true
@@ -43,15 +36,5 @@ struct PetitMacApp: App {
             Label("Petit Mac", systemImage: viewModel.menuBarSymbolName)
         }
         .menuBarExtraStyle(.window)
-    }
-
-    @MainActor
-    private func setupIslandIfNeeded() {
-        NSApp.setActivationPolicy(.regular)
-        if islandController == nil {
-            let controller = StatusIslandController(viewModel: viewModel)
-            islandController = controller
-            controller.setVisible(viewModel.showStatusIsland)
-        }
     }
 }

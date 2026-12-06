@@ -6,30 +6,41 @@ struct MainWindowView: View {
     @Bindable var viewModel: LauncherViewModel
     @State private var isDropTargeted = false
 
+    private var palette: PetitPalette {
+        viewModel.theme.palette
+    }
+
     var body: some View {
         ZStack {
-            CosmicBackdrop()
+            StorybookPlanetStage(theme: viewModel.theme)
 
-            ScrollView {
-                AdaptiveGlassContainer(spacing: 16) {
-                    VStack(spacing: 16) {
-                        heroCard
-                        if let banner = viewModel.errorBanner {
-                            errorCard(message: banner)
-                        }
-                        pipelineCard
-                        if shouldShowHoYoPlayDropCard {
-                            hoyoPlayCard
-                        }
-                        settingsCard
-                        legalFooter
-                    }
-                    .padding(20)
+            VStack(spacing: 0) {
+                topBar
+                    .padding(.top, 14)
+                    .padding(.horizontal, 24)
+
+                Spacer(minLength: 10)
+
+                HStack(alignment: .center, spacing: 24) {
+                    leftLauncherColumn
+                        .frame(maxWidth: 560, alignment: .leading)
+
+                    Spacer(minLength: 40)
                 }
+                .padding(.horizontal, 28)
+
+                Spacer(minLength: 14)
+
+                bottomActionDock
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 10)
+
+                legalCaption
+                    .padding(.bottom, 12)
             }
         }
-        .preferredColorScheme(.dark)
-        .frame(minWidth: 660, idealWidth: 720, minHeight: 620, idealHeight: 720)
+        .preferredColorScheme(viewModel.theme.colorScheme)
+        .frame(minWidth: 880, idealWidth: 940, minHeight: 590, idealHeight: 620)
         .sheet(isPresented: $viewModel.isLogsSheetPresented) {
             LogsSheetView(viewModel: viewModel)
         }
@@ -42,306 +53,269 @@ struct MainWindowView: View {
                 viewModel.runHoYoPlayInstaller(installerURL: url)
             }
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.82), value: viewModel.overallProgress)
+        .animation(.spring(response: 0.42, dampingFraction: 0.84), value: viewModel.overallProgress)
         .animation(.spring(response: 0.35, dampingFraction: 0.82), value: viewModel.isWorking)
         .animation(.spring(response: 0.35, dampingFraction: 0.82), value: viewModel.isGameRunning)
+        .animation(.easeInOut(duration: 0.25), value: viewModel.theme)
     }
 
-    private var shouldShowHoYoPlayDropCard: Bool {
+    private var shouldShowHoYoPlayCard: Bool {
         !viewModel.isReadyToPlay
             && viewModel.wrapperInspection.exists
             && viewModel.wrapperInspection.hasPrefix
     }
 
-    private var heroCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [CosmicPalette.starlightTeal, CosmicPalette.planetAmber],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 52, height: 52)
-                    Image(systemName: viewModel.isGameRunning ? "play.fill" : "sparkles")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white)
+    private var topBar: some View {
+        AdaptiveGlassContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("✦")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(palette.starGold)
+                    Text("Petit Mac")
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("·")
+                        .foregroundStyle(palette.inkSecondary)
+                    Text("Lanceur non officiel")
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
                 }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("Petit Mac")
-                            .font(.title2.weight(.bold))
-                        statusPill
-                    }
-                    Text(viewModel.subheadlineStatus)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .adaptiveGlassCapsule(
+                    tint: palette.surface.opacity(0.28),
+                    borderColor: palette.border.opacity(0.55)
+                )
 
                 Spacer()
 
                 HStack(spacing: 8) {
                     Button {
-                        viewModel.showStatusIsland.toggle()
+                        viewModel.toggleTheme()
                     } label: {
-                        Image(
-                            systemName: viewModel.showStatusIsland
-                                ? "capsule.tophalf.filled" : "capsule"
-                        )
+                        Label(viewModel.theme.label, systemImage: viewModel.theme.symbolName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
                     }
                     .adaptiveGlassButton()
-                    .help(
-                        viewModel.showStatusIsland
-                            ? "Masquer l'îlot flottant" : "Afficher l'îlot flottant"
-                    )
+                    .help("Basculer entre Mer Stellaire et Carnet Solaire")
 
                     Button {
                         viewModel.isLogsSheetPresented = true
                     } label: {
                         Image(systemName: "terminal")
+                            .foregroundStyle(palette.inkPrimary)
                     }
                     .adaptiveGlassButton()
-                    .help("Ouvrir les logs en direct")
+                    .help("Logs en direct (⌘⇧L)")
 
                     Button {
-                        viewModel.refreshState()
+                        viewModel.isSettingsPopoverPresented.toggle()
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        Image(systemName: "gearshape.fill")
+                            .foregroundStyle(palette.inkPrimary)
                     }
                     .adaptiveGlassButton()
-                    .disabled(viewModel.isWorking)
-                    .help("Actualiser l'état")
+                    .help("Options du wrapper")
+                    .popover(isPresented: $viewModel.isSettingsPopoverPresented, arrowEdge: .bottom)
+                    {
+                        SettingsPopoverView(viewModel: viewModel)
+                    }
                 }
             }
+        }
+    }
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(viewModel.headlineStatus)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(viewModel.overallPercentText)
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(CosmicPalette.starlightTeal)
-                }
+    private var leftLauncherColumn: some View {
+        AdaptiveGlassContainer(spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
+                // Storybook Title Header
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        statusBadge
+                        Text("Wine 11 · DXMT · MSync")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .adaptiveGlassCapsule(
+                                tint: palette.surfaceTint.opacity(0.32),
+                                borderColor: palette.border.opacity(0.5)
+                            )
+                    }
 
-                ProgressView(value: viewModel.overallProgress)
-                    .tint(
-                        viewModel.isGameRunning
-                            ? CosmicPalette.auroraMint : CosmicPalette.starlightTeal
+                    Text("P'tite Planète")
+                        .font(.system(size: 38, weight: .heavy, design: .rounded))
+                        .foregroundStyle(palette.inkPrimary)
+
+                    Text(
+                        "Installe et lance Petit Planet sur macOS Apple Silicon en un clic, propulsé par DXMT natif Metal."
                     )
-                    .progressViewStyle(.linear)
-            }
-
-            HStack(spacing: 10) {
-                primaryActionButton
-
-                if viewModel.isWorking {
-                    Button("Annuler", role: .destructive) {
-                        viewModel.cancelCurrentTask()
-                    }
-                    .adaptiveGlassButton()
-                } else if viewModel.isReadyToPlay {
-                    Button {
-                        viewModel.revealWrapperInFinder()
-                    } label: {
-                        Label("Finder", systemImage: "folder")
-                    }
-                    .adaptiveGlassButton()
+                    .font(.callout)
+                    .foregroundStyle(palette.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Spacer()
-
-                if !viewModel.systemStatus.isRosettaInstalled
-                    && viewModel.systemStatus.isAppleSilicon
-                {
-                    Button("Installer Rosetta 2") {
-                        viewModel.installRosetta()
-                    }
-                    .adaptiveGlassButton()
+                if let error = viewModel.errorBanner {
+                    errorBannerView(error)
                 }
-            }
-        }
-        .padding(20)
-        .adaptiveGlassCard(
-            cornerRadius: 24,
-            tint: viewModel.isGameRunning ? CosmicPalette.auroraMint.opacity(0.18) : nil
-        )
-    }
 
-    @ViewBuilder
-    private var primaryActionButton: some View {
-        if viewModel.isGameRunning {
-            Button {
-                viewModel.stopGame()
-            } label: {
-                Label("Arrêter le jeu", systemImage: "stop.fill")
-                    .frame(minWidth: 160)
-            }
-            .adaptiveGlassProminentButton()
-            .tint(CosmicPalette.coralWarning)
-        } else if viewModel.isReadyToPlay {
-            Button {
-                viewModel.launchGame()
-            } label: {
-                Label("Lancer Petit Planet", systemImage: "play.fill")
-                    .frame(minWidth: 180)
-            }
-            .adaptiveGlassProminentButton()
-            .tint(CosmicPalette.starlightTeal)
-            .disabled(viewModel.isWorking)
-        } else if shouldShowHoYoPlayDropCard, let installer = viewModel.detectedInstallerURL {
-            Button {
-                viewModel.runHoYoPlayInstaller(installerURL: installer)
-            } label: {
-                Label("Installer HoYoPlay", systemImage: "arrow.down.app.fill")
-                    .frame(minWidth: 180)
-            }
-            .adaptiveGlassProminentButton()
-            .tint(CosmicPalette.planetAmber)
-            .disabled(viewModel.isWorking)
-        } else {
-            Button {
-                viewModel.startAutomatedSetup()
-            } label: {
-                Label(
-                    viewModel.isWorking ? "Installation en cours…" : "Configurer automatiquement",
-                    systemImage: viewModel.isWorking ? "hourglass" : "wand.and.stars"
+                // Compact 2-column 6-step Journey Card (zero scroll)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Label("Carnet d'installation", systemImage: "sparkles")
+                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer()
+                        Text(viewModel.overallPercentText)
+                            .font(.caption.monospacedDigit().weight(.bold))
+                            .foregroundStyle(palette.starAmber)
+                    }
+
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10),
+                        ],
+                        spacing: 10
+                    ) {
+                        ForEach(viewModel.steps) { step in
+                            StepTileView(step: step, palette: palette)
+                        }
+                    }
+                }
+                .padding(16)
+                .adaptiveGlassCard(
+                    cornerRadius: 22,
+                    tint: palette.surface.opacity(viewModel.theme == .solarJournal ? 0.55 : 0.25),
+                    borderColor: palette.border.opacity(0.65)
                 )
-                .frame(minWidth: 210)
+
+                if shouldShowHoYoPlayCard {
+                    hoyoPlayInstallerCard
+                }
             }
-            .adaptiveGlassProminentButton()
-            .tint(CosmicPalette.starlightTeal)
-            .disabled(viewModel.isWorking)
         }
     }
 
-    private var statusPill: some View {
+    private var statusBadge: some View {
         let color: Color =
             if viewModel.isGameRunning {
-                CosmicPalette.auroraMint
+                palette.meadowGreen
             } else if viewModel.isWorking {
-                CosmicPalette.planetAmber
+                palette.starGold
             } else if viewModel.isReadyToPlay {
-                CosmicPalette.starlightTeal
+                palette.meadowGreen
             } else {
-                .secondary
+                palette.starseaBlue
             }
 
         let label =
             if viewModel.isGameRunning {
                 "En jeu"
             } else if viewModel.isWorking {
-                "Actif"
+                "Installation"
             } else if viewModel.isReadyToPlay {
                 "Prêt"
             } else {
-                "Non configuré"
+                "Nouvelle installation"
             }
 
-        return HStack(spacing: 5) {
+        return HStack(spacing: 6) {
             Circle()
                 .fill(color)
                 .frame(width: 7, height: 7)
             Text(label)
-                .font(.caption2.weight(.semibold))
+                .font(.caption.weight(.bold))
+                .foregroundStyle(palette.inkPrimary)
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 11)
         .padding(.vertical, 4)
-        .adaptiveGlassCapsule(tint: color.opacity(0.2))
+        .adaptiveGlassCapsule(
+            tint: color.opacity(0.24),
+            borderColor: color.opacity(0.45)
+        )
     }
 
-    private func errorCard(message: String) -> some View {
-        HStack(spacing: 12) {
+    private func errorBannerView(_ message: String) -> some View {
+        HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(CosmicPalette.coralWarning)
+                .foregroundStyle(palette.coral)
             Text(message)
-                .font(.callout)
-                .foregroundStyle(.primary)
+                .font(.caption)
+                .foregroundStyle(palette.inkPrimary)
+                .lineLimit(2)
             Spacer()
             Button {
                 viewModel.errorBanner = nil
             } label: {
                 Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
             }
             .buttonStyle(.plain)
         }
-        .padding(14)
-        .adaptiveGlassCard(cornerRadius: 16, tint: CosmicPalette.coralWarning.opacity(0.2))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .adaptiveGlassCard(
+            cornerRadius: 16,
+            tint: palette.coral.opacity(0.22),
+            borderColor: palette.coral.opacity(0.55)
+        )
     }
 
-    private var pipelineCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var hoyoPlayInstallerCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Avancement de l'installation")
-                    .font(.headline)
+                Label("Installeur officiel HoYoPlay", systemImage: "arrow.down.app.fill")
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
                 Spacer()
-                Text("DXMT · MSync · Sans D3DMetal")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(spacing: 8) {
-                ForEach(viewModel.steps) { step in
-                    StepRowView(step: step)
-                }
-            }
-        }
-        .padding(18)
-        .adaptiveGlassCard(cornerRadius: 22)
-    }
-
-    private var hoyoPlayCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("Installeur officiel HoYoPlay", systemImage: "arrow.down.circle.fill")
-                    .font(.headline)
-                Spacer()
-                Button("Télécharger sur hoyoplay.hoyoverse.com") {
+                Button("Ouvrir hoyoplay.hoyoverse.com") {
                     viewModel.openHoYoPlayPortal()
                 }
                 .adaptiveGlassButton()
+                .controlSize(.small)
             }
 
-            Text(
-                "Pour respecter le droit d'auteur, Petit Mac ne redistribue jamais HoYoPlay. Télécharge l'installeur officiel Windows (.exe) ou dépose-le ci-dessous."
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if let detected = viewModel.detectedInstallerURL {
                     Button {
                         viewModel.runHoYoPlayInstaller(installerURL: detected)
                     } label: {
                         Label(
                             "Utiliser \(detected.lastPathComponent)",
-                            systemImage: "doc.badge.gearshape"
+                            systemImage: "sparkles"
                         )
                     }
                     .adaptiveGlassProminentButton()
-                    .tint(CosmicPalette.planetAmber)
+                    .tint(palette.starAmber)
+                    .controlSize(.small)
                     .disabled(viewModel.isWorking)
                 }
 
                 Button {
                     viewModel.isFileImporterPresented = true
                 } label: {
-                    Label("Choisir un fichier .exe…", systemImage: "folder.badge.plus")
+                    Label("Choisir un .exe…", systemImage: "folder.badge.plus")
                 }
                 .adaptiveGlassButton()
+                .controlSize(.small)
                 .disabled(viewModel.isWorking)
+
+                Spacer()
+
+                Text("ou glisser-déposer ici")
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkSecondary)
             }
         }
-        .padding(18)
+        .padding(14)
         .adaptiveGlassCard(
-            cornerRadius: 22,
-            tint: isDropTargeted ? CosmicPalette.starlightTeal.opacity(0.28) : nil
+            cornerRadius: 18,
+            tint: isDropTargeted
+                ? palette.starGold.opacity(0.32) : palette.starAmber.opacity(0.16),
+            borderColor: isDropTargeted ? palette.starGold : palette.starAmber.opacity(0.5)
         )
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             guard let provider = providers.first else { return false }
@@ -355,177 +329,249 @@ struct MainWindowView: View {
         }
     }
 
-    private var settingsCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Wrapper & Options natives")
-                    .font(.headline)
-                Spacer()
-                if viewModel.hasSikarugirWrapper {
-                    Menu {
-                        Button("PetitMac (~/Applications/PetitMac)") {
-                            viewModel.switchWrapperTarget(useManaged: true)
-                        }
-                        Button("Sikarugir existant (~/Applications/Sikarugir)") {
-                            viewModel.switchWrapperTarget(useManaged: false)
-                        }
-                    } label: {
-                        Label(
-                            viewModel.isUsingSikarugirWrapper
-                                ? "Source : Sikarugir" : "Source : PetitMac",
-                            systemImage: "chevron.up.chevron.down"
-                        )
-                        .font(.caption)
+    private var bottomActionDock: some View {
+        AdaptiveGlassContainer(spacing: 14) {
+            HStack(spacing: 18) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text(viewModel.headlineStatus)
+                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("·")
+                            .foregroundStyle(palette.inkSecondary)
+                        Text(viewModel.subheadlineStatus)
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
                     }
-                    .adaptiveGlassButton()
+
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(palette.border.opacity(0.45))
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: viewModel.isReadyToPlay
+                                            ? [palette.meadowGreen, palette.starGold]
+                                            : [palette.starseaBlue, palette.starGold],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(
+                                    width: max(
+                                        proxy.size.width * viewModel.overallProgress,
+                                        viewModel.overallProgress > 0 ? 10 : 0
+                                    )
+                                )
+                        }
+                    }
+                    .frame(height: 8)
+                }
+
+                HStack(spacing: 10) {
+                    if !viewModel.systemStatus.isRosettaInstalled
+                        && viewModel.systemStatus.isAppleSilicon
+                    {
+                        Button("Installer Rosetta 2") {
+                            viewModel.installRosetta()
+                        }
+                        .adaptiveGlassButton()
+                    }
+
+                    if viewModel.isWorking {
+                        Button("Annuler", role: .destructive) {
+                            viewModel.cancelCurrentTask()
+                        }
+                        .adaptiveGlassButton()
+                    }
+
+                    primaryLauncherButton
                 }
             }
-
-            Text(viewModel.wrapperInspection.wrapperURL.path)
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-
-            Divider().opacity(0.3)
-
-            HStack(spacing: 20) {
-                Toggle(
-                    "Metal Performance HUD (FPS)",
-                    isOn: Binding(
-                        get: { viewModel.enableMetalHUD },
-                        set: { viewModel.updateMetalHUD($0) }
-                    )
-                )
-                .disabled(!viewModel.wrapperInspection.exists || viewModel.isWorking)
-
-                Toggle(
-                    "MSync (faible latence)",
-                    isOn: Binding(
-                        get: { viewModel.enableMSync },
-                        set: { viewModel.updateMSync($0) }
-                    )
-                )
-                .disabled(!viewModel.wrapperInspection.exists || viewModel.isWorking)
-
-                Toggle("Îlot flottant", isOn: $viewModel.showStatusIsland)
-            }
-            .toggleStyle(.switch)
-            .font(.callout)
-
-            if viewModel.wrapperInspection.exists && !viewModel.isWorking {
-                HStack {
-                    Button {
-                        viewModel.startAutomatedSetup(forceRebuild: true)
-                    } label: {
-                        Label(
-                            "Réinstaller un wrapper propre",
-                            systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    .adaptiveGlassButton()
-                    Spacer()
-                }
-            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .adaptiveGlassCard(
+                cornerRadius: 26,
+                tint: palette.surface.opacity(viewModel.theme == .solarJournal ? 0.65 : 0.34),
+                borderColor: palette.border.opacity(0.75)
+            )
         }
-        .padding(18)
-        .adaptiveGlassCard(cornerRadius: 22)
     }
 
-    private var legalFooter: some View {
+    @ViewBuilder
+    private var primaryLauncherButton: some View {
+        if viewModel.isGameRunning {
+            Button {
+                viewModel.stopGame()
+            } label: {
+                Label("Arrêter", systemImage: "stop.fill")
+                    .font(.system(.headline, design: .rounded, weight: .bold))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 6)
+            }
+            .adaptiveGlassProminentButton()
+            .tint(palette.coral)
+        } else if viewModel.isReadyToPlay {
+            Button {
+                viewModel.launchGame()
+            } label: {
+                Label("Lancer le jeu", systemImage: "play.fill")
+                    .font(.system(.headline, design: .rounded, weight: .bold))
+                    .foregroundStyle(palette.ctaInk)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 6)
+            }
+            .adaptiveGlassProminentButton()
+            .tint(palette.starGold)
+            .disabled(viewModel.isWorking)
+        } else if shouldShowHoYoPlayCard, let installer = viewModel.detectedInstallerURL {
+            Button {
+                viewModel.runHoYoPlayInstaller(installerURL: installer)
+            } label: {
+                Label("Installer HoYoPlay", systemImage: "arrow.down.app.fill")
+                    .font(.system(.headline, design: .rounded, weight: .bold))
+                    .foregroundStyle(palette.ctaInk)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 6)
+            }
+            .adaptiveGlassProminentButton()
+            .tint(palette.starGold)
+            .disabled(viewModel.isWorking)
+        } else {
+            Button {
+                viewModel.startAutomatedSetup()
+            } label: {
+                Label(
+                    viewModel.isWorking ? "Installation…" : "Installer",
+                    systemImage: viewModel.isWorking ? "hourglass" : "sparkles"
+                )
+                .font(.system(.headline, design: .rounded, weight: .bold))
+                .foregroundStyle(palette.ctaInk)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 6)
+            }
+            .adaptiveGlassProminentButton()
+            .tint(palette.starGold)
+            .disabled(viewModel.isWorking)
+        }
+    }
+
+    private var legalCaption: some View {
         Text(
-            "Outil communautaire non officiel (GPL-3.0) · Sans affiliation avec HoYoverse / Cognosphere · Utilise Wine/DXMT/Sikarugir amont sans patch anti-cheat."
+            "Outil open-source non officiel (GPL-3.0) · Sans affiliation avec HoYoverse / Cognosphere · Aucun fichier de jeu ni D3DMetal redistribué"
         )
         .font(.caption2)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 8)
+        .foregroundStyle(palette.inkSecondary.opacity(0.85))
     }
 }
 
-private struct StepRowView: View {
+private struct StepTileView: View {
     let step: SetupStepState
+    let palette: PetitPalette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                stepIcon
-                    .frame(width: 24, height: 24)
+            HStack(spacing: 8) {
+                iconView
+                    .frame(width: 20, height: 20)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(step.id.title)
-                        .font(.subheadline.weight(.semibold))
-                    Text(detailText)
-                        .font(.caption)
-                        .foregroundStyle(detailColor)
-                        .lineLimit(2)
-                }
+                Text(step.id.title)
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
 
-                Spacer()
+                Spacer(minLength: 2)
 
-                trailingBadge
+                statusTag
             }
+
+            Text(detailText)
+                .font(.caption2)
+                .foregroundStyle(detailColor)
+                .lineLimit(1)
 
             if case .inProgress(let progress, _) = step.status {
                 if let progress {
                     ProgressView(value: progress)
-                        .tint(CosmicPalette.starlightTeal)
+                        .tint(palette.starGold)
                         .progressViewStyle(.linear)
                 } else {
                     ProgressView()
+                        .tint(palette.starGold)
                         .progressViewStyle(.linear)
-                        .tint(CosmicPalette.starlightTeal)
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.white.opacity(step.status.isInProgress ? 0.09 : 0.04))
+                .fill(
+                    step.status.isInProgress
+                        ? palette.starGold.opacity(0.14)
+                        : palette.surfaceTint.opacity(0.42)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    step.status.isInProgress
+                        ? palette.starGold.opacity(0.55)
+                        : palette.border.opacity(0.45),
+                    lineWidth: 1
+                )
         )
     }
 
     @ViewBuilder
-    private var stepIcon: some View {
+    private var iconView: some View {
         switch step.status {
         case .pending:
             Image(systemName: step.id.systemImage)
-                .foregroundStyle(.secondary)
+                .font(.caption)
+                .foregroundStyle(palette.inkSecondary)
         case .inProgress:
             ProgressView()
-                .controlSize(.small)
+                .controlSize(.mini)
         case .waitingForUser:
             Image(systemName: "hand.tap.fill")
-                .foregroundStyle(CosmicPalette.planetAmber)
+                .font(.caption)
+                .foregroundStyle(palette.starAmber)
         case .completed:
             Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(CosmicPalette.auroraMint)
+                .font(.caption)
+                .foregroundStyle(palette.meadowGreen)
         case .failed:
             Image(systemName: "xmark.circle.fill")
-                .foregroundStyle(CosmicPalette.coralWarning)
+                .font(.caption)
+                .foregroundStyle(palette.coral)
         }
     }
 
     @ViewBuilder
-    private var trailingBadge: some View {
+    private var statusTag: some View {
         switch step.status {
         case .inProgress(let progress, _):
             if let progress {
-                Text("\(Int((progress * 100).rounded())) %")
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(CosmicPalette.starlightTeal)
+                Text("\(Int((progress * 100).rounded()))%")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(palette.starAmber)
             }
         case .completed:
-            Text("OK")
+            Text("✦")
                 .font(.caption2.weight(.bold))
-                .foregroundStyle(CosmicPalette.auroraMint)
+                .foregroundStyle(palette.starGold)
         case .waitingForUser:
-            Text("Action requise")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(CosmicPalette.planetAmber)
+            Text("Requis")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(palette.starAmber)
         case .failed:
             Text("Erreur")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(CosmicPalette.coralWarning)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(palette.coral)
         case .pending:
             EmptyView()
         }
@@ -547,12 +593,102 @@ private struct StepRowView: View {
     private var detailColor: Color {
         switch step.status {
         case .failed:
-            CosmicPalette.coralWarning
+            palette.coral
         case .waitingForUser:
-            CosmicPalette.planetAmber
+            palette.starAmber
         default:
-            .secondary
+            palette.inkSecondary
         }
+    }
+}
+
+private struct SettingsPopoverView: View {
+    @Bindable var viewModel: LauncherViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Options du lanceur")
+                .font(.system(.headline, design: .rounded, weight: .bold))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Emplacement du wrapper")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(viewModel.wrapperInspection.wrapperURL.path)
+                    .font(.caption2.monospaced())
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+            }
+
+            if viewModel.hasSikarugirWrapper {
+                Picker(
+                    "Source",
+                    selection: Binding(
+                        get: { !viewModel.isUsingSikarugirWrapper },
+                        set: { viewModel.switchWrapperTarget(useManaged: $0) }
+                    )
+                ) {
+                    Text("PetitMac (dédié)").tag(true)
+                    Text("Sikarugir existant").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .disabled(viewModel.isWorking || viewModel.isGameRunning)
+            }
+
+            Divider()
+
+            Toggle(
+                "Metal Performance HUD (FPS)",
+                isOn: Binding(
+                    get: { viewModel.enableMetalHUD },
+                    set: { viewModel.updateMetalHUD($0) }
+                )
+            )
+            .disabled(!viewModel.wrapperInspection.exists || viewModel.isWorking)
+
+            Toggle(
+                "MSync (faible latence)",
+                isOn: Binding(
+                    get: { viewModel.enableMSync },
+                    set: { viewModel.updateMSync($0) }
+                )
+            )
+            .disabled(!viewModel.wrapperInspection.exists || viewModel.isWorking)
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button {
+                    viewModel.revealWrapperInFinder()
+                } label: {
+                    Label("Finder", systemImage: "folder")
+                }
+                .adaptiveGlassButton()
+                .controlSize(.small)
+
+                Button {
+                    viewModel.refreshState()
+                } label: {
+                    Label("Actualiser", systemImage: "arrow.clockwise")
+                }
+                .adaptiveGlassButton()
+                .controlSize(.small)
+                .disabled(viewModel.isWorking)
+            }
+
+            Button(role: .destructive) {
+                viewModel.resetManagedInstallation()
+                viewModel.isSettingsPopoverPresented = false
+            } label: {
+                Label("Réinitialiser PetitMac (clean)", systemImage: "trash")
+                    .frame(maxWidth: .infinity)
+            }
+            .adaptiveGlassButton()
+            .controlSize(.small)
+            .disabled(viewModel.isWorking || viewModel.isGameRunning)
+        }
+        .padding(16)
+        .frame(width: 310)
     }
 }
 
@@ -561,10 +697,12 @@ private struct LogsSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let palette = viewModel.theme.palette
+
         VStack(spacing: 12) {
             HStack {
                 Label("Logs en direct", systemImage: "terminal")
-                    .font(.headline)
+                    .font(.system(.headline, design: .rounded, weight: .bold))
                 Spacer()
                 Button("Copier") {
                     viewModel.copyLogsToPasteboard()
@@ -592,7 +730,7 @@ private struct LogsSheetView: View {
                             ForEach(viewModel.logs) { entry in
                                 Text("[\(entry.level.rawValue.uppercased())] \(entry.message)")
                                     .font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(color(for: entry.level))
+                                    .foregroundStyle(color(for: entry.level, palette: palette))
                                     .textSelection(.enabled)
                                     .id(entry.id)
                             }
@@ -601,7 +739,7 @@ private struct LogsSheetView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
                 }
-                .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                .background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 12))
                 .onChange(of: viewModel.logs.count) { _, _ in
                     if let last = viewModel.logs.last {
                         proxy.scrollTo(last.id, anchor: .bottom)
@@ -613,16 +751,16 @@ private struct LogsSheetView: View {
         .frame(minWidth: 560, minHeight: 380)
     }
 
-    private func color(for level: LogEntry.Level) -> Color {
+    private func color(for level: LogEntry.Level, palette: PetitPalette) -> Color {
         switch level {
         case .info:
-            .primary
+            palette.inkPrimary
         case .command:
-            CosmicPalette.starlightTeal
+            palette.starseaBlue
         case .warning:
-            CosmicPalette.planetAmber
+            palette.starAmber
         case .error:
-            CosmicPalette.coralWarning
+            palette.coral
         }
     }
 }

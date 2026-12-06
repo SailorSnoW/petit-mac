@@ -6,6 +6,14 @@ import PetitMacCore
 @MainActor
 @Observable
 final class LauncherViewModel {
+    private static let themeDefaultsKey = "dev.petitmac.selectedTheme"
+
+    var theme: LauncherTheme {
+        didSet {
+            UserDefaults.standard.set(theme.rawValue, forKey: Self.themeDefaultsKey)
+        }
+    }
+
     var systemStatus: SystemStatus
     var wrapperInspection: WrapperInspection
     var steps: [SetupStepState]
@@ -16,8 +24,8 @@ final class LauncherViewModel {
     var isWorking = false
     var isGameRunning = false
     var isLogsSheetPresented = false
+    var isSettingsPopoverPresented = false
     var isFileImporterPresented = false
-    var showStatusIsland = true
     var errorBanner: String?
 
     var enableMetalHUD = false
@@ -29,6 +37,9 @@ final class LauncherViewModel {
     private var gameTask: Task<Void, Never>?
 
     init() {
+        let savedRaw = UserDefaults.standard.string(forKey: Self.themeDefaultsKey)
+        self.theme = savedRaw.flatMap(LauncherTheme.init(rawValue:)) ?? .starseaNight
+
         let initialSystem = inspector.inspectSystem()
         let initialWrapper = inspector.discoverPreferredWrapper()
         self.systemStatus = initialSystem
@@ -68,14 +79,14 @@ final class LauncherViewModel {
             return active.id.title
         }
         if isReadyToPlay {
-            return "Prêt à jouer"
+            return "Prêt à explorer ta planète"
         }
         return "Prêt pour l'installation"
     }
 
     var subheadlineStatus: String {
         if isGameRunning {
-            return "DXMT · MSync · Wine 11"
+            return "Wine 11 · DXMT · MSync actif"
         }
         if let active = activeStep {
             switch active.status {
@@ -92,7 +103,7 @@ final class LauncherViewModel {
         if isReadyToPlay {
             return wrapperInspection.wineVersion ?? "Wine 11 · DXMT · MSync"
         }
-        return "Installation guidée en un clic, 100 % sans Terminal"
+        return "Installation guidée en un clic, sans Terminal ni patch"
     }
 
     var menuBarSymbolName: String {
@@ -108,10 +119,6 @@ final class LauncherViewModel {
         return "sparkle.magnifyingglass"
     }
 
-    var hasManagedWrapper: Bool {
-        FileManager.default.fileExists(atPath: LauncherConfiguration.managedWrapperURL().path)
-    }
-
     var hasSikarugirWrapper: Bool {
         FileManager.default.fileExists(atPath: LauncherConfiguration.sikarugirWrapperURL().path)
     }
@@ -121,12 +128,13 @@ final class LauncherViewModel {
             == LauncherConfiguration.sikarugirWrapperURL().standardizedFileURL
     }
 
+    func toggleTheme() {
+        theme = theme == .starseaNight ? .solarJournal : .starseaNight
+    }
+
     func refreshState() {
         systemStatus = inspector.inspectSystem()
         wrapperInspection = inspector.inspectWrapper(at: wrapperInspection.wrapperURL)
-        if !wrapperInspection.exists {
-            wrapperInspection = inspector.discoverPreferredWrapper()
-        }
         detectedInstallerURL = inspector.detectInstallerInDownloads()
         syncSettingsFromInspection()
         if !isWorking {
@@ -146,12 +154,25 @@ final class LauncherViewModel {
         appendLog(.info, "Wrapper sélectionné : \(targetURL.path)")
     }
 
+    func resetManagedInstallation() {
+        guard !isWorking && !isGameRunning else { return }
+        let managedURL = LauncherConfiguration.managedWrapperURL()
+        let cacheURL = LauncherConfiguration.cacheDirectoryURL()
+        try? FileManager.default.removeItem(at: managedURL)
+        try? FileManager.default.removeItem(at: cacheURL)
+        wrapperInspection = inspector.inspectWrapper(at: managedURL)
+        errorBanner = nil
+        activeDownload = nil
+        syncSettingsFromInspection()
+        syncStepsFromInspection()
+        appendLog(.info, "Installation et cache PetitMac réinitialisés.")
+    }
+
     func startAutomatedSetup(forceRebuild: Bool = false) {
         guard !isWorking else { return }
         errorBanner = nil
         activeDownload = nil
         isWorking = true
-        showStatusIsland = true
 
         let targetURL =
             forceRebuild
@@ -181,7 +202,7 @@ final class LauncherViewModel {
                 if !result.hasHoYoPlay, let installer = detectedInstallerURL {
                     appendLog(
                         .info,
-                        "Installeur détecté automatiquement dans Téléchargements : \(installer.lastPathComponent)"
+                        "Installeur détecté dans Téléchargements : \(installer.lastPathComponent)"
                     )
                 }
             } catch is CancellationError {
@@ -207,9 +228,10 @@ final class LauncherViewModel {
         guard !isWorking else { return }
         errorBanner = nil
         isWorking = true
-        showStatusIsland = true
         updateStep(
-            .systemCheck, status: .inProgress(progress: 0.4, detail: "Installation de Rosetta 2…"))
+            .systemCheck,
+            status: .inProgress(progress: 0.4, detail: "Installation de Rosetta 2…")
+        )
 
         let orchestrator = self.orchestrator
         let onLog = makeLogHandler()
@@ -231,7 +253,6 @@ final class LauncherViewModel {
         guard !isWorking else { return }
         errorBanner = nil
         isWorking = true
-        showStatusIsland = true
 
         let targetURL = wrapperInspection.wrapperURL
         let callbacks = makeCallbacks()
@@ -340,9 +361,7 @@ final class LauncherViewModel {
 
     func bringMainWindowToFront() {
         NSApp.activate(ignoringOtherApps: true)
-        if let mainWindow = NSApp.windows.first(where: {
-            $0.canBecomeMain && !$0.isKind(of: NSPanel.self)
-        }) {
+        if let mainWindow = NSApp.windows.first(where: { $0.canBecomeMain }) {
             mainWindow.makeKeyAndOrderFront(nil)
         }
     }
@@ -385,11 +404,7 @@ final class LauncherViewModel {
                     self?.activeDownload = progress
                 }
             },
-            onLog: { [weak self] level, message in
-                Task { @MainActor in
-                    self?.appendLog(level, message)
-                }
-            }
+            onLog: makeLogHandler()
         )
     }
 
@@ -409,6 +424,9 @@ final class LauncherViewModel {
         if let settings = wrapperInspection.settings {
             enableMetalHUD = settings.enableMetalHUD
             enableMSync = settings.enableMSync
+        } else {
+            enableMetalHUD = false
+            enableMSync = true
         }
     }
 
@@ -426,7 +444,8 @@ final class LauncherViewModel {
             updateStep(
                 .systemCheck,
                 status: .failed(
-                    message: "macOS 14.6+ requis (détecté : \(systemStatus.macOSVersion))")
+                    message: "macOS 14.6+ requis (détecté : \(systemStatus.macOSVersion))"
+                )
             )
         } else {
             updateStep(

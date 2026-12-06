@@ -100,21 +100,7 @@ public struct WrapperInspector: Sendable {
             wrapperName: wrapperName,
             homeDirectory: homeDirectory
         )
-        let managedInspection = inspectWrapper(at: managedURL)
-        if managedInspection.exists {
-            return managedInspection
-        }
-
-        let sikarugirURL = LauncherConfiguration.sikarugirWrapperURL(
-            wrapperName: wrapperName,
-            homeDirectory: homeDirectory
-        )
-        let sikarugirInspection = inspectWrapper(at: sikarugirURL)
-        if sikarugirInspection.exists {
-            return sikarugirInspection
-        }
-
-        return managedInspection
+        return inspectWrapper(at: managedURL)
     }
 
     public func detectInstallerInDownloads(

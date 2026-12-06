@@ -427,6 +427,8 @@ public struct SetupOrchestrator: Sendable {
         in wrapperURL: URL,
         callbacks: SetupCallbacks
     ) async throws {
+        try await ensureWinetricksScript(in: wrapperURL, callbacks: callbacks)
+
         let executable = sikarugirExecutableURL(for: wrapperURL)
         callbacks.onStepUpdate(
             .installVCRuntime,
@@ -454,6 +456,40 @@ public struct SetupOrchestrator: Sendable {
         callbacks.onStepUpdate(
             .installVCRuntime,
             .completed(detail: "Visual C++ 2022 installé")
+        )
+    }
+
+    private func ensureWinetricksScript(
+        in wrapperURL: URL,
+        callbacks: SetupCallbacks
+    ) async throws {
+        let scriptURL =
+            wrapperURL
+            .appendingPathComponent("Contents", isDirectory: true)
+            .appendingPathComponent("SharedSupport", isDirectory: true)
+            .appendingPathComponent("winetricks")
+
+        if FileManager.default.isExecutableFile(atPath: scriptURL.path) {
+            return
+        }
+
+        callbacks.onStepUpdate(
+            .installVCRuntime,
+            .inProgress(progress: 0.15, detail: "Récupération de winetricks (Sikarugir)…")
+        )
+        callbacks.onLog(.info, "Téléchargement de winetricks depuis Sikarugir-App/winetricks…")
+
+        let (data, response) = try await URLSession.shared.data(
+            from: configuration.winetricksScriptURL
+        )
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw DownloadError.invalidHTTPResponse(statusCode: http.statusCode)
+        }
+
+        try data.write(to: scriptURL, options: .atomic)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: scriptURL.path
         )
     }
 
