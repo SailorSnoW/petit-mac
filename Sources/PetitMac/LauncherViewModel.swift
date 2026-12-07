@@ -19,6 +19,7 @@ enum ActiveOperation: Equatable {
     case installingGame
     case updatingGame
     case verifyingGame
+    case cleaningFiles
 
     var label: String {
         switch self {
@@ -32,6 +33,8 @@ enum ActiveOperation: Equatable {
             "Updating"
         case .verifyingGame:
             "Verifying"
+        case .cleaningFiles:
+            "Cleaning"
         }
     }
 }
@@ -78,6 +81,7 @@ final class LauncherViewModel {
     var sophonProgress: SophonProgress?
     var runtimeProgress: RuntimeSetupProgress?
     var isGameRunning = false
+    var isStoppingGame = false
     var isRefreshingMetadata = false
 
     var activeSheet: LauncherSheet?
@@ -100,7 +104,6 @@ final class LauncherViewModel {
 
     private var activeTask: Task<Void, Never>?
     private var gameTask: Task<Void, Never>?
-    private var isStoppingGame = false
     private var didStartBootstrap = false
 
     init(
@@ -108,7 +111,7 @@ final class LauncherViewModel {
         stateStore: GameStateStore = GameStateStore(),
         hoYoPlayService: HoYoPlayService = HoYoPlayService(),
         sophonClient: SophonClient = SophonClient(),
-        sophonInstaller: SophonInstaller = SophonInstaller(),
+        sophonInstaller: SophonInstaller? = nil,
         runtimeManager: RuntimeManager = RuntimeManager(),
         gameLauncher: GameLauncher = GameLauncher(),
         appVersion: AppVersion = .current
@@ -117,7 +120,7 @@ final class LauncherViewModel {
         self.stateStore = stateStore
         self.hoYoPlayService = hoYoPlayService
         self.sophonClient = sophonClient
-        self.sophonInstaller = sophonInstaller
+        self.sophonInstaller = sophonInstaller ?? SophonInstaller(client: sophonClient)
         self.runtimeManager = runtimeManager
         self.gameLauncher = gameLauncher
         self.appVersion = appVersion
@@ -170,8 +173,25 @@ final class LauncherViewModel {
         runtimeInspection.needsEngineUpgrade(pinnedVersion: runtimeManager.engineArtifact.version)
     }
 
+    var needsTemplateUpgrade: Bool {
+        runtimeInspection.needsTemplateUpgrade(
+            pinnedVersion: runtimeManager.templateArtifact.version
+        )
+    }
+
+    var needsSteamShimUpgrade: Bool {
+        preferences.enableCompatibilityLayer
+            && runtimeInspection.needsSteamShimUpgrade(
+                pinnedVersion: runtimeManager.steamShimArtifact.version
+            )
+    }
+
+    var needsRuntimeUpgrade: Bool {
+        needsEngineUpgrade || needsTemplateUpgrade || needsSteamShimUpgrade
+    }
+
     var hasRuntimeAttention: Bool {
-        needsRuntimeSetup || needsEngineUpgrade
+        needsRuntimeSetup || needsRuntimeUpgrade
     }
 
     var primaryAction: LauncherPrimaryAction {
@@ -271,6 +291,14 @@ final class LauncherViewModel {
         return "\(wine) · DXMT · \(sync)"
     }
 
+    var runtimeDiagnosticsText: String {
+        let wine = runtimeInspection.shortWineLabel
+        let dxmt =
+            runtimeInspection.dxmtVersion.map { "DXMT \($0)" } ?? "DXMT"
+        let sync = preferences.enableMSync ? "MSync" : "ESync"
+        return "\(wine) · \(dxmt) · \(sync)"
+    }
+
     var installedVersionBadge: String? {
         guard isGameInstalled else { return nil }
         if let installed = gameRecord.installedVersion {
@@ -279,7 +307,7 @@ final class LauncherViewModel {
             }
             return installed
         }
-        return remoteVersionTag ?? "Installed"
+        return "Installed"
     }
 
     var hasLogErrors: Bool {
@@ -288,6 +316,10 @@ final class LauncherViewModel {
 
     var appVersionLabel: String {
         appVersion.displayLabel
+    }
+
+    var appDetailedVersionLabel: String {
+        appVersion.detailedLabel
     }
 
     var menuBarSymbolName: String {
@@ -390,9 +422,22 @@ final class LauncherViewModel {
         storageSummary = summary
     }
 
+    func refreshAll(force: Bool = true) {
+        refreshState()
+        guard !isRefreshingMetadata else { return }
+        Task {
+            await refreshMetadata(force: force)
+        }
+    }
+
     func prepareForTermination() {
         activeTask?.cancel()
         activeTask = nil
+        if isGameRunning {
+            gameTask?.cancel()
+            gameTask = nil
+            gameLauncher.recoverInterruptedSession(in: gameRecord.installDirectoryURL)
+        }
     }
 
     // MARK: - Primary Action Dispatch
@@ -547,11 +592,6 @@ final class LauncherViewModel {
             totalBytes: 0
         )
 
-        gameRecord.installDirectoryPath = destination.path
-        gameRecord.selectedVoices = voices
-        gameRecord.status = .installing
-        persistRecord()
-
         let installer = sophonInstaller
         let manager = runtimeManager
         let shouldSetupRuntime = needsRuntimeSetup
@@ -564,6 +604,11 @@ final class LauncherViewModel {
         activeTask = Task {
             do {
                 let build = try await resolveRemoteBuild()
+
+                gameRecord.installDirectoryPath = destination.path
+                gameRecord.selectedVoices = voices
+                gameRecord.status = .installing
+                persistRecord()
 
                 _ = try await installer.installOrRepair(
                     build: build,
@@ -671,9 +716,8 @@ final class LauncherViewModel {
         }
         gameLauncher.recoverInterruptedSession(in: folderURL)
         gameRecord.installDirectoryPath = folderURL.path
-        if let remote = remoteVersionTag {
-            gameRecord.installedVersion = remote
-        }
+        gameRecord.installedVersion = nil
+        gameRecord.installedBuildID = nil
         gameRecord.status = .installed
         draftInstallDirectory = folderURL
         persistRecord()
@@ -683,6 +727,7 @@ final class LauncherViewModel {
     }
 
     func pauseOrCancelActiveOperation() {
+        guard activeOperation != .cleaningFiles else { return }
         activeTask?.cancel()
         activeTask = nil
     }
@@ -700,6 +745,7 @@ final class LauncherViewModel {
         let prefs = preferences
         let launcher = gameLauncher
         let onLog = makeLogHandler()
+        let sessionStartedAt = Date()
 
         gameTask = Task {
             do {
@@ -716,10 +762,12 @@ final class LauncherViewModel {
                 recordPlaySession(seconds: elapsed)
                 appendLog(.info, "Petit Planet exited cleanly.")
             } catch is CancellationError {
+                let elapsed = max(Date().timeIntervalSince(sessionStartedAt), 0)
                 if !isStoppingGame {
                     isGameRunning = false
                 }
                 gameTask = nil
+                recordPlaySession(seconds: elapsed)
                 appendLog(.info, "Petit Planet session stopped.")
             } catch {
                 if !isStoppingGame {
@@ -817,17 +865,22 @@ final class LauncherViewModel {
 
     func clearCaches() {
         guard !isBusy else { return }
-        let fileManager = FileManager.default
+        errorBanner = nil
+        activeOperation = .cleaningFiles
         let targets = [
             runtimeManager.cacheDirectory,
             hoYoPlayService.cacheDirectory,
         ]
-        for target in targets where fileManager.fileExists(atPath: target.path) {
-            try? fileManager.removeItem(at: target)
-        }
-        assets = nil
-        appendLog(.info, "Cleared download and artwork caches.")
-        Task {
+        activeTask = Task {
+            await Task.detached(priority: .userInitiated) {
+                let fileManager = FileManager.default
+                for target in targets where fileManager.fileExists(atPath: target.path) {
+                    try? fileManager.removeItem(at: target)
+                }
+            }.value
+            assets = nil
+            activeOperation = nil
+            appendLog(.info, "Cleared download and artwork caches.")
             await refreshStorageSummary()
             await refreshMetadata(force: true)
         }
@@ -835,64 +888,95 @@ final class LauncherViewModel {
 
     func resetWinePrefix() {
         guard !isBusy && !isGameRunning else { return }
-        do {
-            try runtimeManager.resetPrefix()
-            runtimeInspection = runtimeManager.inspect()
-            appendLog(.info, "Wine prefix reset. Re-run runtime setup before launching.")
-            Task { await refreshStorageSummary() }
-        } catch {
-            reportError(error.localizedDescription)
+        errorBanner = nil
+        activeOperation = .cleaningFiles
+        let manager = runtimeManager
+        activeTask = Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try manager.resetPrefix()
+                }.value
+                runtimeInspection = manager.inspect()
+                activeOperation = nil
+                appendLog(.info, "Wine prefix reset. Re-run runtime setup before launching.")
+                await refreshStorageSummary()
+            } catch {
+                activeOperation = nil
+                reportError(error.localizedDescription)
+            }
         }
     }
 
     func uninstallGame() {
         guard !isBusy && !isGameRunning else { return }
-        guard removeGameFilesOnDisk() else { return }
-        appendLog(.info, "Uninstalled Petit Planet game files.")
-        Task { await refreshStorageSummary() }
+        errorBanner = nil
+        activeOperation = .cleaningFiles
+        let dir = gameRecord.installDirectoryURL
+        activeTask = Task {
+            do {
+                try await Self.removeDirectoryOffMainActor(dir)
+                markGameUninstalled()
+                activeOperation = nil
+                appendLog(.info, "Uninstalled Petit Planet game files.")
+                await refreshStorageSummary()
+            } catch {
+                activeOperation = nil
+                reportError("Could not remove game folder: \(error.localizedDescription)")
+            }
+        }
     }
 
     func resetEverything() {
         guard !isBusy && !isGameRunning else { return }
-        guard removeGameFilesOnDisk() else { return }
-        do {
-            try runtimeManager.resetRuntime()
-            let cacheURL = hoYoPlayService.cacheDirectory
-            if FileManager.default.fileExists(atPath: cacheURL.path) {
-                try? FileManager.default.removeItem(at: cacheURL)
-            }
-            runtimeInspection = runtimeManager.inspect()
-            assets = nil
-            remoteBuild = nil
-            gameRecord.totalPlaySeconds = 0
-            gameRecord.lastPlayedAt = nil
-            persistRecord()
-            errorBanner = nil
-            appendLog(.info, "Reset Petit Mac installation, runtime, prefix, and caches.")
-            Task {
+        errorBanner = nil
+        activeOperation = .cleaningFiles
+        let gameDir = gameRecord.installDirectoryURL
+        let manager = runtimeManager
+        let hoYoCacheURL = hoYoPlayService.cacheDirectory
+        activeTask = Task {
+            do {
+                try await Self.removeDirectoryOffMainActor(gameDir)
+                markGameUninstalled()
+
+                try await Task.detached(priority: .userInitiated) {
+                    try manager.resetRuntime()
+                    if FileManager.default.fileExists(atPath: hoYoCacheURL.path) {
+                        try? FileManager.default.removeItem(at: hoYoCacheURL)
+                    }
+                }.value
+
+                runtimeInspection = manager.inspect()
+                assets = nil
+                remoteBuild = nil
+                gameRecord.totalPlaySeconds = 0
+                gameRecord.lastPlayedAt = nil
+                persistRecord()
+                errorBanner = nil
+                activeOperation = nil
+                appendLog(.info, "Reset Petit Mac installation, runtime, prefix, and caches.")
                 await refreshStorageSummary()
                 await refreshMetadata(force: true)
+            } catch {
+                activeOperation = nil
+                reportError(error.localizedDescription)
             }
-        } catch {
-            reportError(error.localizedDescription)
         }
     }
 
-    private func removeGameFilesOnDisk() -> Bool {
-        let dir = gameRecord.installDirectoryURL
-        if FileManager.default.fileExists(atPath: dir.path) {
-            do {
-                try FileManager.default.removeItem(at: dir)
-            } catch {
-                reportError("Could not remove game folder: \(error.localizedDescription)")
-                return false
-            }
-        }
+    private func markGameUninstalled() {
         gameRecord.status = .notInstalled
         gameRecord.installedVersion = nil
         gameRecord.installedBuildID = nil
         persistRecord()
-        return true
+    }
+
+    private static func removeDirectoryOffMainActor(_ url: URL) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            let fileManager = FileManager.default
+            if fileManager.fileExists(atPath: url.path) {
+                try fileManager.removeItem(at: url)
+            }
+        }.value
     }
 
     // MARK: - Finder & Browser Helpers
@@ -992,7 +1076,7 @@ final class LauncherViewModel {
         activeOperation = nil
         sophonProgress = nil
         runtimeProgress = nil
-        Task { await refreshStorageSummary() }
+        refreshState()
     }
 
     private func recordPlaySession(seconds: TimeInterval) {

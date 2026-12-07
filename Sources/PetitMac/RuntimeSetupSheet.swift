@@ -48,10 +48,10 @@ struct RuntimeSetupSheet: View {
 
                 componentRow(
                     title: "DXMT & Runtime Libraries",
-                    subtitle:
-                        "\(viewModel.pinnedTemplateArtifact.name) · LGPL-2.1+ · Metal D3D11, GStreamer & libinotify",
+                    subtitle: dxmtLibrariesSubtitle,
                     status: viewModel.runtimeInspection.isRuntimeLibrariesInstalled
-                        ? .ready : .missing,
+                        ? (viewModel.needsTemplateUpgrade ? .updateAvailable : .ready)
+                        : .missing,
                     sizeText: ByteCountFormatter.string(
                         fromByteCount: viewModel.pinnedTemplateArtifact.expectedByteCount,
                         countStyle: .file
@@ -65,7 +65,7 @@ struct RuntimeSetupSheet: View {
                     subtitle:
                         "steam-shim (\(viewModel.pinnedSteamShimArtifact.version)) · BSD-3-Clause · Direct launch support",
                     status: viewModel.runtimeInspection.isSteamShimInstalled
-                        ? .ready
+                        ? (viewModel.needsSteamShimUpgrade ? .updateAvailable : .ready)
                         : (viewModel.preferences.enableCompatibilityLayer ? .missing : .optional),
                     sizeText: ByteCountFormatter.string(
                         fromByteCount: viewModel.pinnedSteamShimArtifact.expectedByteCount,
@@ -161,8 +161,17 @@ struct RuntimeSetupSheet: View {
         .preferredColorScheme(.dark)
     }
 
+    private var dxmtLibrariesSubtitle: String {
+        let base =
+            "\(viewModel.pinnedTemplateArtifact.name) · LGPL-2.1+ · Metal D3D11, GStreamer & libinotify"
+        if let dxmt = viewModel.runtimeInspection.dxmtVersion {
+            return "DXMT \(dxmt) · \(base)"
+        }
+        return base
+    }
+
     private var runtimePrimaryActionLabel: String {
-        if viewModel.needsEngineUpgrade {
+        if viewModel.needsRuntimeUpgrade {
             return "Update Runtime"
         }
         if viewModel.needsRuntimeSetup {

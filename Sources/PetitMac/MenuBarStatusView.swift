@@ -46,11 +46,15 @@ struct MenuBarStatusView: View {
                     Button {
                         viewModel.stopGame()
                     } label: {
-                        Label("Stop Game", systemImage: "stop.fill")
-                            .frame(maxWidth: .infinity)
+                        Label(
+                            viewModel.isStoppingGame ? "Stopping…" : "Stop Game",
+                            systemImage: "stop.fill"
+                        )
+                        .frame(maxWidth: .infinity)
                     }
                     .adaptiveGlassProminentButton()
                     .tint(PetitStyle.coral)
+                    .disabled(viewModel.isStoppingGame)
                 } else if viewModel.primaryAction == .play {
                     Button {
                         viewModel.launchGame()

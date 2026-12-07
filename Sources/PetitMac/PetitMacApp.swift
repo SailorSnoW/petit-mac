@@ -72,11 +72,10 @@ struct PetitMacApp: App {
                 .keyboardShortcut("f", modifiers: [.command, .shift])
 
                 Button("Refresh Updates & News") {
-                    viewModel.refreshState()
-                    Task { await viewModel.refreshMetadata(force: true) }
+                    viewModel.refreshAll(force: true)
                 }
                 .keyboardShortcut("r", modifiers: .command)
-                .disabled(viewModel.isBusy)
+                .disabled(viewModel.isBusy || viewModel.isRefreshingMetadata)
             }
 
             CommandMenu("Game") {

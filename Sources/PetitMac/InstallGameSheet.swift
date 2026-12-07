@@ -11,7 +11,27 @@ struct InstallGameSheet: View {
     }
 
     private var estimate: (downloadBytes: Int64, diskBytes: Int64)? {
-        viewModel.remoteBuild?.downloadEstimate(voices: selectedVoicesList)
+        guard let build = viewModel.remoteBuild else { return nil }
+        if viewModel.isGameInstalled {
+            let installedVoices = Set(viewModel.gameRecord.selectedVoices)
+            let addedVoices = selectedVoicesList.filter { !installedVoices.contains($0) }
+            let downloadBytes = addedVoices.reduce(Int64(0)) { total, voice in
+                total + (build.voiceManifest(for: voice)?.compressedTotalBytes ?? 0)
+            }
+            let diskBytes = addedVoices.reduce(Int64(0)) { total, voice in
+                total + (build.voiceManifest(for: voice)?.uncompressedTotalBytes ?? 0)
+            }
+            return (downloadBytes, diskBytes)
+        }
+        let full = build.downloadEstimate(voices: selectedVoicesList)
+        if viewModel.gameRecord.status == .paused,
+            viewModel.draftInstallDirectory.standardizedFileURL
+                == viewModel.gameRecord.installDirectoryURL.standardizedFileURL
+        {
+            let remainingDisk = max(full.diskBytes - viewModel.storageSummary.gameBytes, 0)
+            return (full.downloadBytes, remainingDisk)
+        }
+        return full
     }
 
     private var hasEnoughDiskSpace: Bool {
@@ -135,15 +155,17 @@ struct InstallGameSheet: View {
             VStack(spacing: 8) {
                 if let estimate {
                     summaryRow(
-                        "Download",
-                        value:
-                            "about \(ByteCountFormatter.string(fromByteCount: estimate.downloadBytes, countStyle: .file))"
+                        viewModel.isGameInstalled ? "Additional download" : "Download",
+                        value: estimate.downloadBytes == 0
+                            ? "None (verify only)"
+                            : "about \(ByteCountFormatter.string(fromByteCount: estimate.downloadBytes, countStyle: .file))"
                     )
                     Divider().overlay(PetitStyle.border.opacity(0.3))
                     summaryRow(
-                        "Needs on disk",
-                        value:
-                            "about \(ByteCountFormatter.string(fromByteCount: estimate.diskBytes, countStyle: .file))"
+                        viewModel.isGameInstalled ? "Additional space needed" : "Needs on disk",
+                        value: estimate.diskBytes == 0
+                            ? "None"
+                            : "about \(ByteCountFormatter.string(fromByteCount: estimate.diskBytes, countStyle: .file))"
                     )
                     Divider().overlay(PetitStyle.border.opacity(0.3))
                 } else {

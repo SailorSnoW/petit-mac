@@ -11,6 +11,7 @@ struct DiagnosticsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var filter: LogFilter = .all
     @State private var didCopy = false
+    @State private var copyFeedbackTask: Task<Void, Never>?
 
     private var filteredLogs: [LogEntry] {
         switch filter {
@@ -45,8 +46,10 @@ struct DiagnosticsSheet: View {
                 Button {
                     viewModel.copyLogsToPasteboard()
                     didCopy = true
-                    Task {
+                    copyFeedbackTask?.cancel()
+                    copyFeedbackTask = Task {
                         try? await Task.sleep(for: .seconds(1.5))
+                        guard !Task.isCancelled else { return }
                         didCopy = false
                     }
                 } label: {
@@ -80,6 +83,10 @@ struct DiagnosticsSheet: View {
             // Environment Summary Strip
             HStack(spacing: 14) {
                 envChip(
+                    label: "App",
+                    value: viewModel.appDetailedVersionLabel
+                )
+                envChip(
                     label: "macOS",
                     value: viewModel.systemStatus.macOSVersion
                 )
@@ -93,7 +100,7 @@ struct DiagnosticsSheet: View {
                 envChip(
                     label: "Runtime",
                     value: viewModel.runtimeInspection.isWineInstalled
-                        ? viewModel.runtimeSummaryText : "Not installed"
+                        ? viewModel.runtimeDiagnosticsText : "Not installed"
                 )
                 envChip(
                     label: "Game",
@@ -168,7 +175,7 @@ struct DiagnosticsSheet: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(PetitStyle.border.opacity(0.45), lineWidth: 1)
                 )
-                .onChange(of: filteredLogs.last?.id) { _, lastID in
+                .onChange(of: filteredLogs.last?.id, initial: true) { _, lastID in
                     if let lastID {
                         proxy.scrollTo(lastID, anchor: .bottom)
                     }
@@ -179,6 +186,10 @@ struct DiagnosticsSheet: View {
         .frame(minWidth: 660, minHeight: 440)
         .background(PetitStyle.canvas)
         .preferredColorScheme(.dark)
+        .onDisappear {
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = nil
+        }
     }
 
     private func envChip(label: String, value: String) -> some View {

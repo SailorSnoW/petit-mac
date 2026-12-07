@@ -14,6 +14,20 @@ struct StorageSheet: View {
 
                 Spacer()
 
+                if viewModel.storageSummary.totalManagedBytes > 0 {
+                    Text(
+                        ByteCountFormatter.string(
+                            fromByteCount: viewModel.storageSummary.totalManagedBytes,
+                            countStyle: .file
+                        )
+                    )
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(PetitStyle.inkSecondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(PetitStyle.surfaceTint.opacity(0.6), in: Capsule())
+                }
+
                 Button {
                     Task { await viewModel.refreshStorageSummary() }
                 } label: {

@@ -204,9 +204,72 @@ private struct LoopingVideoBackdropView: NSViewRepresentable {
     let videoURL: URL
     let isPaused: Bool
 
-    final class Coordinator {
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        weak var webView: WKWebView?
         var loadedVideoURL: URL?
-        var isPaused: Bool = false
+        var hostPaused = false
+        var isPageLoaded = false
+        var lastAppliedPaused: Bool?
+        private var observers: [NSObjectProtocol] = []
+
+        func startObserving(webView: WKWebView) {
+            self.webView = webView
+            guard observers.isEmpty else { return }
+
+            let center = NotificationCenter.default
+            let names: [Notification.Name] = [
+                NSApplication.didHideNotification,
+                NSApplication.didUnhideNotification,
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didMiniaturizeNotification,
+                NSWindow.didDeminiaturizeNotification,
+            ]
+            for name in names {
+                let token = center.addObserver(forName: name, object: nil, queue: .main) {
+                    [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.syncPauseState()
+                    }
+                }
+                observers.append(token)
+            }
+        }
+
+        func tearDown() {
+            let center = NotificationCenter.default
+            for token in observers {
+                center.removeObserver(token)
+            }
+            observers.removeAll()
+            webView = nil
+        }
+
+        func syncPauseState() {
+            guard isPageLoaded, let webView else { return }
+            let effectivePaused = computeEffectivePaused(for: webView)
+            guard lastAppliedPaused != effectivePaused else { return }
+            lastAppliedPaused = effectivePaused
+            webView.evaluateJavaScript(
+                "window.__setPaused && window.__setPaused(\(effectivePaused ? "true" : "false"))"
+            )
+        }
+
+        func computeEffectivePaused(for webView: WKWebView) -> Bool {
+            if hostPaused || NSApp.isHidden {
+                return true
+            }
+            if let window = webView.window {
+                return window.isMiniaturized || !window.occlusionState.contains(.visible)
+            }
+            return false
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            isPageLoaded = true
+            lastAppliedPaused = nil
+            syncPauseState()
+        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -219,37 +282,43 @@ private struct LoopingVideoBackdropView: NSViewRepresentable {
         config.websiteDataStore = .nonPersistent()
 
         let webView = PassiveBackdropWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         webView.allowsMagnification = false
         webView.allowsBackForwardNavigationGestures = false
+        context.coordinator.startObserving(webView: webView)
+        context.coordinator.hostPaused = isPaused
         loadVideo(videoURL, into: webView, coordinator: context.coordinator)
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.hostPaused = isPaused
         if context.coordinator.loadedVideoURL != videoURL {
             loadVideo(videoURL, into: webView, coordinator: context.coordinator)
-        }
-        if context.coordinator.isPaused != isPaused {
-            context.coordinator.isPaused = isPaused
-            webView.evaluateJavaScript("window.__setPaused && window.__setPaused(\(isPaused))")
+        } else {
+            context.coordinator.syncPauseState()
         }
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.tearDown()
+        webView.navigationDelegate = nil
         webView.stopLoading()
         webView.loadHTMLString("", baseURL: nil)
     }
 
     private func loadVideo(_ videoURL: URL, into webView: WKWebView, coordinator: Coordinator) {
         coordinator.loadedVideoURL = videoURL
-        coordinator.isPaused = isPaused
+        coordinator.isPageLoaded = false
+        coordinator.lastAppliedPaused = nil
 
         let directory = videoURL.deletingLastPathComponent()
         let filename = videoURL.lastPathComponent
         let encodedName =
             filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? filename
         let mimeType = videoURL.pathExtension.lowercased() == "mp4" ? "video/mp4" : "video/webm"
+        let initiallyPaused = coordinator.computeEffectivePaused(for: webView)
 
         let html = """
             <!doctype html>
@@ -284,13 +353,13 @@ private struct LoopingVideoBackdropView: NSViewRepresentable {
               </video>
               <script>
                 const v = document.getElementById('bg');
-                let pausedByHost = \(isPaused ? "true" : "false");
+                let pausedByHost = \(initiallyPaused ? "true" : "false");
                 const markReady = () => v.classList.add('ready');
                 if (v.readyState >= 2) markReady();
                 v.addEventListener('playing', markReady, { once: true });
                 v.addEventListener('loadeddata', () => {
                   markReady();
-                  if (!pausedByHost) v.play().catch(() => {});
+                  if (pausedByHost) { v.pause(); } else { v.play().catch(() => {}); }
                 }, { once: true });
                 window.__setPaused = (paused) => {
                   pausedByHost = paused;
