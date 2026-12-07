@@ -18,6 +18,8 @@ CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 
 cd "$ROOT_DIR"
 
+sh "${ROOT_DIR}/scripts/build-rust.sh" release
+
 echo "Building ${APP_NAME} (${CONFIG}, v${APP_VERSION} build ${APP_BUILD})..."
 swift build -c "$CONFIG"
 BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"

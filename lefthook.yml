@@ -4,6 +4,9 @@ pre-commit:
     swift-format:
       glob: "*.swift"
       run: swift format lint --strict {staged_files}
+    rustfmt:
+      glob: "*.rs"
+      run: cargo fmt --manifest-path rust/Cargo.toml --check
     nixfmt:
       glob: "*.nix"
       run: nixfmt --check {staged_files}

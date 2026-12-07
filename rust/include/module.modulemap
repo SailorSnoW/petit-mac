@@ -1,0 +1,4 @@
+module PetitZstdFFI {
+    header "petit_zstd.h"
+    export *
+}

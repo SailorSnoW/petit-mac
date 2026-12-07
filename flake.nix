@@ -33,6 +33,7 @@
               cocogitto
               nixfmt
               create-dmg
+              rustup
             ];
 
             shellHook = ''

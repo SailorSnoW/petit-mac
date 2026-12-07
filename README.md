@@ -19,12 +19,14 @@ Unofficial, open-source native macOS launcher to download, verify, update, and p
 
 - **macOS 14.6+** on Apple Silicon (Rosetta 2 guided setup)
 - **Swift 6 + SwiftUI** with native Liquid Glass (`macOS 26+`) and frosted material fallback (`macOS 14–15`)
-- **Dev shell**: Nix Flake + `direnv` + Xcode toolchain (`swift`, `swift format`)
+- **Pure-Rust Zstandard (`ruzstd`)** static XCFramework (`rust/`) for safe Sophon manifest & chunk decompression
+- **Dev shell**: Nix Flake + `direnv` + `rustup` + Xcode toolchain (`swift`, `swift format`)
 
 ## Quick Start
 
 ```sh
 direnv allow
+sh scripts/build-rust.sh release
 swift test
 sh scripts/bundle-app.sh debug && open dist/PetitMac.app
 ```
@@ -32,6 +34,10 @@ sh scripts/bundle-app.sh debug && open dist/PetitMac.app
 ## Checks
 
 ```sh
+cargo fmt --manifest-path rust/Cargo.toml --check
+cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path rust/Cargo.toml
+sh scripts/build-rust.sh release
 swift format lint --strict --recursive Sources Tests Package.swift
 swift test
 nixfmt --check flake.nix
@@ -41,4 +47,4 @@ See [AGENTS.md](./AGENTS.md) for contributor, legal, and commit conventions, and
 
 ## License
 
-**GNU GPL v3.0 or later** ([LICENSE](./LICENSE)), compatible with Wine/Sikarugir (`LGPL-2.1`), DXMT (`LGPL-2.1+`), Zstandard (`BSD-3-Clause` / `GPL-2.0`), and Proton's launcher shim (`BSD-3-Clause`). _Petit Planet_ and _HoYoPlay_ are the property of HoYoverse / Cognosphere.
+**GNU GPL v3.0 or later** ([LICENSE](./LICENSE)), compatible with Wine/Sikarugir (`LGPL-2.1`), DXMT (`LGPL-2.1+`), `ruzstd` (`MIT`), and Proton's launcher shim (`BSD-3-Clause`). _Petit Planet_ and _HoYoPlay_ are the property of HoYoverse / Cognosphere.

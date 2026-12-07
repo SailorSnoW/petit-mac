@@ -1,16 +1,13 @@
-import CZstd
 import Foundation
+import PetitZstdFFI
 
-public enum ZstdError: LocalizedError, Equatable {
-    case contextCreationFailed
+public enum ZstdError: LocalizedError, Equatable, Sendable {
     case decompressionFailed(String)
     case outputLimitExceeded(Int)
     case truncatedFrame
 
     public var errorDescription: String? {
         switch self {
-        case .contextCreationFailed:
-            "Failed to allocate Zstandard decompression context."
         case .decompressionFailed(let reason):
             "Zstandard decompression failed: \(reason)"
         case .outputLimitExceeded(let limit):
@@ -26,61 +23,38 @@ public enum ZstdDecoder {
         -> Data
     {
         guard !input.isEmpty else { return Data() }
-
-        guard let context = ZSTD_createDCtx() else {
-            throw ZstdError.contextCreationFailed
+        guard maxOutputBytes >= 0 else {
+            throw ZstdError.outputLimitExceeded(maxOutputBytes)
         }
-        defer { ZSTD_freeDCtx(context) }
 
-        let chunkSize = max(ZSTD_DStreamOutSize(), 65_536)
-        var scratch = [UInt8](repeating: 0, count: chunkSize)
-        var output = Data()
+        let result = input.withUnsafeBytes { rawBuffer -> PetitZstdResult in
+            let baseAddress = rawBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+            return petit_zstd_decompress(baseAddress, rawBuffer.count, maxOutputBytes)
+        }
+        defer { petit_zstd_result_free(result) }
 
-        var frameEnded = false
-        try input.withUnsafeBytes { rawBuffer in
-            guard let baseAddress = rawBuffer.baseAddress else { return }
-            var inBuffer = ZSTD_inBuffer(src: baseAddress, size: rawBuffer.count, pos: 0)
-            var result: Int = 0
-            var filledOutputBuffer = false
-
-            // Continue draining while input remains OR zstd still has buffered output to flush.
-            while inBuffer.pos < inBuffer.size || (result > 0 && filledOutputBuffer) {
-                let previousInPos = inBuffer.pos
-                var producedBytes = 0
-
-                try scratch.withUnsafeMutableBytes { outRaw in
-                    var outBuffer = ZSTD_outBuffer(
-                        dst: outRaw.baseAddress,
-                        size: outRaw.count,
-                        pos: 0
-                    )
-                    result = ZSTD_decompressStream(context, &outBuffer, &inBuffer)
-                    if ZSTD_isError(result) != 0 {
-                        let message = String(cString: ZSTD_getErrorName(result))
-                        throw ZstdError.decompressionFailed(message)
-                    }
-                    producedBytes = outBuffer.pos
-                    if producedBytes > 0 {
-                        let nextSize = output.count + producedBytes
-                        if nextSize > maxOutputBytes {
-                            throw ZstdError.outputLimitExceeded(maxOutputBytes)
-                        }
-                        output.append(contentsOf: outRaw.prefix(producedBytes))
-                    }
-                }
-
-                frameEnded = (result == 0)
-                filledOutputBuffer = (producedBytes == chunkSize)
-
-                if inBuffer.pos == previousInPos && producedBytes == 0 {
-                    break
-                }
+        switch result.status {
+        case PETIT_ZSTD_STATUS_OK:
+            guard let dataPtr = result.data_ptr, result.data_len > 0 else {
+                return Data()
             }
-        }
-
-        if !frameEnded {
+            return Data(bytes: dataPtr, count: result.data_len)
+        case PETIT_ZSTD_STATUS_OUTPUT_LIMIT_EXCEEDED:
+            throw ZstdError.outputLimitExceeded(maxOutputBytes)
+        case PETIT_ZSTD_STATUS_TRUNCATED_FRAME:
             throw ZstdError.truncatedFrame
+        default:
+            let message = Self.decodeErrorMessage(ptr: result.data_ptr, length: result.data_len)
+            throw ZstdError.decompressionFailed(message)
         }
-        return output
+    }
+
+    private static func decodeErrorMessage(ptr: UnsafeMutablePointer<UInt8>?, length: Int) -> String
+    {
+        guard let ptr, length > 0 else {
+            return "Unknown decompression error."
+        }
+        let data = Data(bytes: ptr, count: length)
+        return String(data: data, encoding: .utf8) ?? "Unknown decompression error."
     }
 }

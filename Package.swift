@@ -17,18 +17,13 @@ let package = Package(
         ),
     ],
     targets: [
-        .target(
-            name: "CZstd",
-            path: "Sources/CZstd",
-            exclude: ["LICENSE"],
-            publicHeadersPath: "include",
-            cSettings: [
-                .define("ZSTD_DISABLE_ASM", to: "1")
-            ]
+        .binaryTarget(
+            name: "PetitZstdFFI",
+            path: "rust/target/PetitZstdFFI.xcframework"
         ),
         .target(
             name: "PetitMacCore",
-            dependencies: ["CZstd"]
+            dependencies: ["PetitZstdFFI"]
         ),
         .executableTarget(
             name: "PetitMac",

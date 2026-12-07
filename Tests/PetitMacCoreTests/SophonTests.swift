@@ -110,12 +110,17 @@ struct SophonTests {
         #expect(throws: ZstdError.self) {
             _ = try ZstdDecoder.decompress(Data([0xDE, 0xAD, 0xBE, 0xEF]))
         }
+
+        let truncated = frame.prefix(frame.count - 3)
+        #expect(throws: ZstdError.truncatedFrame) {
+            _ = try ZstdDecoder.decompress(Data(truncated))
+        }
     }
 
     @Test("Decompresses highly-compressible RLE Zstandard frame exceeding output chunk buffer")
     func zstdDecompressionExceedingSingleOutputBuffer() throws {
         // Construct a valid zstd frame with two RLE blocks of 128 KB each (256 KB total),
-        // which is larger than ZSTD_DStreamOutSize() (128 KB) while consuming only 15 input bytes.
+        // which exceeds the streaming drain buffer while consuming only 15 input bytes.
         // Header: Magic (4) + FHD 0xA0 (Single_Segment=1, FCS_Field_Size=2 -> 4-byte FCS)
         // FCS: 262_144 (0x00040000 little-endian)
         // Block 1: last=0, type=1 (RLE), size=131_072 -> header = (131072 << 3) | (1 << 1) | 0 = 0x100002

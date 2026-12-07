@@ -77,9 +77,20 @@ jobs:
           echo "Publish release: ${PUBLISH_RELEASE}"
           echo "Pre-release: ${IS_PRERELEASE}"
 
-      - name: Verify Swift formatting and run unit tests
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Verify Rust and Swift checks
         run: |
           swift --version
+          rustc --version
+          cargo --version
+          cargo fmt --manifest-path rust/Cargo.toml --check
+          cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path rust/Cargo.toml
+          sh scripts/build-rust.sh release
           swift format lint --strict --recursive Sources Tests Package.swift
           swift test
 

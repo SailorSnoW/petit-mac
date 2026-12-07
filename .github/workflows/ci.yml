@@ -19,8 +19,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Print Swift toolchain version
-        run: swift --version
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Print toolchain versions
+        run: |
+          swift --version
+          rustc --version
+          cargo --version
+
+      - name: Check Rust formatting, lints, and unit tests
+        run: |
+          cargo fmt --manifest-path rust/Cargo.toml --check
+          cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path rust/Cargo.toml
+
+      - name: Build Rust XCFramework
+        run: sh scripts/build-rust.sh release
 
       - name: Check Swift formatting
         run: swift format lint --strict --recursive Sources Tests Package.swift

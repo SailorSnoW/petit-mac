@@ -65,7 +65,7 @@ git push origin main && git push origin vX.Y.Z
 
 Pushing a `v*` tag triggers `.github/workflows/release.yml`, which automatically:
 
-1. Runs `swift format lint --strict` and `swift test`.
+1. Runs Rust (`cargo fmt`, `cargo clippy`, `cargo test`), builds `PetitZstdFFI.xcframework`, and runs `swift format lint --strict` and `swift test`.
 2. Builds `PetitMac.app` in `release` mode for Apple Silicon (`arm64`) with Hardened Runtime and Developer ID signature.
 3. Notarizes and staples `PetitMac.app` via `xcrun notarytool` + `xcrun stapler` and verifies with `spctl`.
 4. Packages `PetitMac-<version>-arm64.zip` (containing the stapled `.app`) and `PetitMac-<version>-arm64.dmg` (via `create-dmg`), then signs, notarizes, and staples the `.dmg`.

@@ -25,8 +25,9 @@ All contributions must strictly adhere to the following rules:
    ```sh
    direnv allow
    ```
-3. Build and run tests:
+3. Build the Rust Zstd XCFramework and run tests:
    ```sh
+   sh scripts/build-rust.sh release
    swift build
    swift test
    ```
@@ -42,6 +43,10 @@ All contributions must strictly adhere to the following rules:
 - **No AI/LLM trailers**: Do not include `Co-Authored-By:` or AI tool attribution trailers in commit messages.
 - **Run checks before opening a PR**:
   ```sh
+  cargo fmt --manifest-path rust/Cargo.toml --check
+  cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+  cargo test --manifest-path rust/Cargo.toml
+  sh scripts/build-rust.sh release
   swift format format --in-place --recursive Sources Tests Package.swift
   swift format lint --strict --recursive Sources Tests Package.swift
   nixfmt --check flake.nix

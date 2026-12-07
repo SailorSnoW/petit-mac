@@ -1,0 +1,29 @@
+[package]
+name = "petit-zstd"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+description = "Safe pure-Rust Zstandard decompressor for Petit Mac Sophon delivery"
+publish = false
+
+[lib]
+name = "petit_zstd"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+ruzstd = "0.9.1"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "debuginfo"

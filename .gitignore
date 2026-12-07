@@ -16,6 +16,9 @@ DerivedData/
 *.dSYM.zip
 *.dSYM
 
+# Rust / Cargo
+rust/target/
+
 # Build artifacts & packaging
 dist/
 *.dmg
