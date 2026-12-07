@@ -76,6 +76,10 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 echo "Running pre-release checks..."
+cargo fmt --manifest-path rust/Cargo.toml --check
+cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path rust/Cargo.toml
+sh "${ROOT_DIR}/scripts/build-rust.sh" release
 swift format lint --strict --recursive Sources Tests Package.swift
 if command -v nixfmt >/dev/null 2>&1; then
   nixfmt --check flake.nix
