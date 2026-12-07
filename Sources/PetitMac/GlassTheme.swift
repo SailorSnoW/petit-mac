@@ -4,7 +4,6 @@ enum PetitStyle {
     static let canvas = Color(hex: 0x0E121E)
     static let canvasMid = Color(hex: 0x13192B)
     static let canvasUpper = Color(hex: 0x1A223B)
-    static let surface = Color(hex: 0x1A2136)
     static let surfaceWell = Color(hex: 0x121726)
     static let surfaceTint = Color(hex: 0x26304D)
     static let border = Color(hex: 0x3D4970)

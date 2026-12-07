@@ -2,95 +2,84 @@ import Foundation
 import PetitMacCore
 import Testing
 
-@Test
-func wineRegistryManagerAppliesRetinaDPIAndBorderlessLauncherWhilePreservingKeys() throws {
-    let tempWrapper = FileManager.default.temporaryDirectory.appendingPathComponent(
-        "petitmac-reg-\(UUID().uuidString).app",
-        isDirectory: true
-    )
-    let paths = WrapperPaths(wrapperURL: tempWrapper)
-    try FileManager.default.createDirectory(at: paths.prefixURL, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: tempWrapper) }
+@Suite("Wine Registry Manager")
+struct WineRegistryManagerTests {
+    @Test("Applies Retina DPI and Windows version while preserving existing registry keys")
+    func appliesAndTogglesRetinaModeWhilePreservingKeys() throws {
+        let tempPrefix = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "petitmac-reg-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: tempPrefix, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempPrefix) }
 
-    let initialRegistry = """
-        WINE REGISTRY Version 2
-        ;; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000
+        let userRegURL = WineRegistryManager.userRegistryURL(inPrefix: tempPrefix)
+        let initialRegistry = """
+            WINE REGISTRY Version 2
+            ;; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000
 
-        #arch=win64
+            #arch=win64
 
-        [Control Panel\\\\Desktop] 1796605877
-        #time=1dd85e7dcaa36e6
-        "FontSmoothing"="2"
+            [Control Panel\\\\Desktop] 1796605877
+            #time=1dd85e7dcaa36e6
+            "FontSmoothing"="2"
 
-        [Software\\\\Wine\\\\Fonts] 1796605891
-        #time=1dd85e7e4babefa
-        "Codepages"="1252,850"
-        "LogPixels"=dword:00000060
+            [Software\\\\Wine\\\\Fonts] 1796605891
+            #time=1dd85e7e4babefa
+            "Codepages"="1252,850"
+            "LogPixels"=dword:00000060
 
-        [Software\\\\Wine\\\\Mac Driver] 1796605877
-        #time=1dd85e7dcaa3f88
-        "LeftCommandIsCtrl"="Y"
-        "LeftOptionIsAlt"="Y"
-        """
-    try initialRegistry.write(to: paths.userRegistryURL, atomically: true, encoding: .utf8)
+            [Software\\\\Wine\\\\Mac Driver] 1796605877
+            #time=1dd85e7dcaa3f88
+            "LeftCommandIsCtrl"="Y"
+            "LeftOptionIsAlt"="Y"
+            """
+        try initialRegistry.write(to: userRegURL, atomically: true, encoding: .utf8)
 
-    #expect(WineRegistryManager.readRetinaMode(wrapperURL: tempWrapper) == nil)
+        #expect(WineRegistryManager.readRetinaMode(prefixURL: tempPrefix) == nil)
 
-    try WineRegistryManager.applyDisplaySettings(
-        WineDisplaySettings(enableRetinaMode: true, hideLauncherTitleBar: true),
-        launcherExecutableName: "launcher.exe",
-        to: tempWrapper
-    )
+        try WineRegistryManager.applyPrefixSettings(
+            enableRetinaMode: true,
+            windowsVersion: "win11",
+            toPrefix: tempPrefix
+        )
 
-    #expect(WineRegistryManager.readRetinaMode(wrapperURL: tempWrapper) == true)
+        #expect(WineRegistryManager.readRetinaMode(prefixURL: tempPrefix) == true)
 
-    let enabledContent = try String(contentsOf: paths.userRegistryURL, encoding: .utf8)
-    #expect(enabledContent.contains(#""FontSmoothing"="2""#))
-    #expect(enabledContent.contains(#""LeftCommandIsCtrl"="Y""#))
-    #expect(enabledContent.contains(#""RetinaMode"="Y""#))
-    #expect(enabledContent.contains(#""LogPixels"=dword:000000c0"#))
-    #expect(!enabledContent.contains(#""LogPixels"=dword:00000060"#))
-    #expect(
-        enabledContent.contains(#"[Software\\Wine\\AppDefaults\\launcher.exe\\X11 Driver]"#)
-    )
-    #expect(
-        enabledContent.contains(#"[Software\\Wine\\AppDefaults\\HYP.exe\\X11 Driver]"#)
-    )
-    #expect(enabledContent.contains(#""Decorated"="N""#))
+        let enabledContent = try String(contentsOf: userRegURL, encoding: .utf8)
+        #expect(enabledContent.contains(#""FontSmoothing"="2""#))
+        #expect(enabledContent.contains(#""LeftCommandIsCtrl"="Y""#))
+        #expect(enabledContent.contains(#""RetinaMode"="Y""#))
+        #expect(enabledContent.contains(#""LogPixels"=dword:000000c0"#))
+        #expect(!enabledContent.contains(#""LogPixels"=dword:00000060"#))
+        #expect(enabledContent.contains(#""Version"="win11""#))
 
-    // Disabling Retina Mode resets LogPixels back to 96 DPI (0x60) and sets RetinaMode="N".
-    try WineRegistryManager.applyDisplaySettings(
-        WineDisplaySettings(enableRetinaMode: false, hideLauncherTitleBar: true),
-        launcherExecutableName: "launcher.exe",
-        to: tempWrapper
-    )
+        // Disabling Retina Mode resets LogPixels back to 96 DPI (0x60) and sets RetinaMode="N".
+        try WineRegistryManager.applyPrefixSettings(
+            enableRetinaMode: false,
+            windowsVersion: "win11",
+            toPrefix: tempPrefix
+        )
 
-    #expect(WineRegistryManager.readRetinaMode(wrapperURL: tempWrapper) == false)
+        #expect(WineRegistryManager.readRetinaMode(prefixURL: tempPrefix) == false)
 
-    let disabledContent = try String(contentsOf: paths.userRegistryURL, encoding: .utf8)
-    #expect(disabledContent.contains(#""RetinaMode"="N""#))
-    #expect(disabledContent.contains(#""LogPixels"=dword:00000060"#))
-    #expect(!disabledContent.contains(#""LogPixels"=dword:000000c0"#))
+        let disabledContent = try String(contentsOf: userRegURL, encoding: .utf8)
+        #expect(disabledContent.contains(#""RetinaMode"="N""#))
+        #expect(disabledContent.contains(#""LogPixels"=dword:00000060"#))
+        #expect(!disabledContent.contains(#""LogPixels"=dword:000000c0"#))
+    }
 
-    // ensureDisplayDefaults must respect an explicit user choice ("N").
-    try WineRegistryManager.ensureDisplayDefaults(
-        defaultRetinaMode: true,
-        launcherExecutableName: "launcher.exe",
-        to: tempWrapper
-    )
-    #expect(WineRegistryManager.readRetinaMode(wrapperURL: tempWrapper) == false)
-}
-
-@Test
-func wineRegistryManagerResolvesLauncherExecutableName() {
-    #expect(
-        WineRegistryManager.launcherExecutableName(from: "/Program Files/HoYoPlay/launcher.exe")
-            == "launcher.exe"
-    )
-    #expect(
-        WineRegistryManager.launcherExecutableName(from: "/Custom/HoYoPlay.exe")
-            == "HoYoPlay.exe"
-    )
-    #expect(WineRegistryManager.launcherExecutableName(from: "/nothing.exe") == "launcher.exe")
-    #expect(WineRegistryManager.launcherExecutableName(from: nil) == "launcher.exe")
+    @Test("Throws registryNotFound when user.reg is missing")
+    func throwsWhenRegistryMissing() {
+        let missingPrefix = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "petitmac-missing-reg-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        #expect(throws: WineRegistryError.self) {
+            try WineRegistryManager.applyPrefixSettings(
+                enableRetinaMode: true,
+                toPrefix: missingPrefix
+            )
+        }
+    }
 }

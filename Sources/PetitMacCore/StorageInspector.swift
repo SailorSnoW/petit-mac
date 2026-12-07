@@ -70,11 +70,12 @@ public enum StorageInspector {
     public static func directorySize(at url: URL) -> Int64 {
         let fileManager = FileManager.default
         guard fileManager.fileExists(atPath: url.path) else { return 0 }
+        // Do not skip package descendants so bundles like `wswine.bundle` are measured accurately.
         guard
             let enumerator = fileManager.enumerator(
                 at: url,
-                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-                options: [.skipsPackageDescendants]
+                includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
+                options: []
             )
         else {
             return 0
@@ -84,8 +85,9 @@ public enum StorageInspector {
         while let fileURL = enumerator.nextObject() as? URL {
             guard
                 let values = try? fileURL.resourceValues(forKeys: [
-                    .isRegularFileKey, .fileSizeKey,
+                    .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
                 ]),
+                values.isSymbolicLink != true,
                 values.isRegularFile == true,
                 let size = values.fileSize
             else {

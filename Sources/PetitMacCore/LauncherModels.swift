@@ -1,16 +1,5 @@
 import Foundation
 
-public enum SetupStepID: String, CaseIterable, Identifiable, Sendable {
-    case systemCheck
-    case downloadTemplate
-    case downloadEngine
-    case assembleWrapper
-    case installVCRuntime
-    case installHoYoPlay
-
-    public var id: String { rawValue }
-}
-
 public struct DownloadProgress: Sendable, Equatable {
     public let bytesReceived: Int64
     public let totalBytes: Int64
@@ -38,87 +27,6 @@ public struct DownloadProgress: Sendable, Equatable {
             return "\(received) / \(total) · \(speed)/s"
         }
         return "\(received) / \(total)"
-    }
-}
-
-public enum StepStatus: Sendable, Equatable {
-    case pending
-    case inProgress(progress: Double?, detail: String)
-    case waitingForUser(detail: String)
-    case completed(detail: String)
-    case failed(message: String)
-
-    public var isCompleted: Bool {
-        if case .completed = self { return true }
-        return false
-    }
-
-    public var isInProgress: Bool {
-        if case .inProgress = self { return true }
-        return false
-    }
-
-    public var isFailed: Bool {
-        if case .failed = self { return true }
-        return false
-    }
-
-    public var numericProgress: Double {
-        switch self {
-        case .pending:
-            0
-        case .inProgress(let progress, _):
-            min(max(progress ?? 0.25, 0), 1)
-        case .waitingForUser:
-            0.7
-        case .completed:
-            1
-        case .failed:
-            0
-        }
-    }
-}
-
-public struct SetupStepState: Identifiable, Sendable, Equatable {
-    public let id: SetupStepID
-    public var status: StepStatus
-
-    public init(id: SetupStepID, status: StepStatus = .pending) {
-        self.id = id
-        self.status = status
-    }
-
-    public static func computeOverallProgress(for steps: [SetupStepState]) -> Double {
-        guard !steps.isEmpty else { return 0 }
-        let sum = steps.reduce(0.0) { partial, step in
-            partial + step.status.numericProgress
-        }
-        return min(max(sum / Double(steps.count), 0), 1)
-    }
-}
-
-public struct WrapperSettings: Sendable, Equatable {
-    public var bundleName: String
-    public var bundleIdentifier: String
-    public var programPath: String
-    public var enableMetalHUD: Bool
-    public var enableMSync: Bool
-    public var enableRetinaMode: Bool
-
-    public init(
-        bundleName: String = "PetitPlanet",
-        bundleIdentifier: String = "dev.petitmac.PetitPlanet",
-        programPath: String = "/Program Files/HoYoPlay/launcher.exe",
-        enableMetalHUD: Bool = false,
-        enableMSync: Bool = true,
-        enableRetinaMode: Bool = true
-    ) {
-        self.bundleName = bundleName
-        self.bundleIdentifier = bundleIdentifier
-        self.programPath = programPath
-        self.enableMetalHUD = enableMetalHUD
-        self.enableMSync = enableMSync
-        self.enableRetinaMode = enableRetinaMode
     }
 }
 
@@ -193,7 +101,7 @@ public enum WineVersionParser {
     }
 
     public static func shortLabel(for raw: String?) -> String {
-        guard let raw else { return "Wine 11" }
+        guard let raw, !raw.isEmpty else { return "Wine 11" }
         let numbers = versionNumbers(in: raw)
         if numbers.count >= 2 {
             return "Wine \(numbers[0]).\(numbers[1])"
@@ -203,59 +111,11 @@ public enum WineVersionParser {
         }
         return raw
     }
-}
 
-public enum ExecutableValidator {
-    public static func isValidWindowsExecutable(at fileURL: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return false }
-        defer { try? handle.close() }
-        guard let header = try? handle.read(upToCount: 2), header.count == 2 else {
-            return false
-        }
-        return header[0] == 0x4D && header[1] == 0x5A
-    }
-}
-
-public struct WrapperInspection: Sendable, Equatable {
-    public let wrapperURL: URL
-    public let exists: Bool
-    public let wineVersion: String?
-    public let hasPrefix: Bool
-    public let hasVCRuntime: Bool
-    public let hasHoYoPlay: Bool
-    public let detectedLauncherPath: String?
-    public let settings: WrapperSettings?
-
-    public init(
-        wrapperURL: URL,
-        exists: Bool,
-        wineVersion: String?,
-        hasPrefix: Bool,
-        hasVCRuntime: Bool,
-        hasHoYoPlay: Bool,
-        detectedLauncherPath: String? = nil,
-        settings: WrapperSettings?
-    ) {
-        self.wrapperURL = wrapperURL
-        self.exists = exists
-        self.wineVersion = wineVersion
-        self.hasPrefix = hasPrefix
-        self.hasVCRuntime = hasVCRuntime
-        self.hasHoYoPlay = hasHoYoPlay
-        self.detectedLauncherPath = detectedLauncherPath
-        self.settings = settings
-    }
-
-    public var isReadyToLaunch: Bool {
-        exists && wineVersion != nil && hasPrefix && hasHoYoPlay
-    }
-
-    public func needsPinnedEngineUpgrade(pinnedVersion: String) -> Bool {
-        guard isReadyToLaunch, let wineVersion else { return false }
-        let installed = WineVersionParser.versionNumbers(in: wineVersion)
-        let pinned = WineVersionParser.versionNumbers(in: pinnedVersion)
+    public static func isVersion(_ installedRaw: String, olderThan pinnedRaw: String) -> Bool {
+        let installed = versionNumbers(in: installedRaw)
+        let pinned = versionNumbers(in: pinnedRaw)
         guard !installed.isEmpty, !pinned.isEmpty else { return false }
-
         let count = max(installed.count, pinned.count)
         for index in 0..<count {
             let lhs = index < installed.count ? installed[index] : 0

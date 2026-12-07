@@ -15,6 +15,20 @@ public enum ChecksumError: LocalizedError, Equatable {
     }
 }
 
+internal enum HexEncoder {
+    private static let table: [UInt8] = Array("0123456789abcdef".utf8)
+
+    static func encode<Bytes: Sequence>(_ bytes: Bytes) -> String where Bytes.Element == UInt8 {
+        var out: [UInt8] = []
+        out.reserveCapacity(bytes.underestimatedCount * 2)
+        for byte in bytes {
+            out.append(table[Int(byte >> 4)])
+            out.append(table[Int(byte & 0x0F)])
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+}
+
 public enum ChecksumVerifier {
     private static let chunkSize = 1_048_576
 
@@ -32,8 +46,7 @@ public enum ChecksumVerifier {
             hasher.update(data: chunk)
         }
 
-        let digest = hasher.finalize()
-        return digest.map { String(format: "%02x", $0) }.joined()
+        return HexEncoder.encode(hasher.finalize())
     }
 
     public static func verify(fileURL: URL, expectedSHA256: String) throws {

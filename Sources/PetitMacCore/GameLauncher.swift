@@ -53,7 +53,7 @@ public struct GameLauncher: Sendable {
     }
 
     public static func windowsPath(for url: URL) -> String {
-        "Z:" + url.path.replacingOccurrences(of: "/", with: "\\")
+        "Z:" + url.standardizedFileURL.path.replacingOccurrences(of: "/", with: "\\")
     }
 
     public static func buildLaunchPlan(
@@ -98,9 +98,10 @@ public struct GameLauncher: Sendable {
         let hiddenFiles: [String]
 
         if preferences.enableCompatibilityLayer {
-            if let steamShim = runtime.steamShimURL {
-                arguments.append(windowsPath(for: steamShim))
+            guard let steamShim = runtime.steamShimURL else {
+                throw GameLaunchError.steamShimUnavailable
             }
+            arguments.append(windowsPath(for: steamShim))
             arguments.append(windowsPath(for: gameExecutable))
             hiddenFiles = Self.petitPlanetHiddenVulkanFiles
         } else {
@@ -129,11 +130,18 @@ public struct GameLauncher: Sendable {
             preferences: preferences
         )
 
-        try? WineRegistryManager.applyPrefixSettings(
-            enableRetinaMode: preferences.enableRetinaMode,
-            windowsVersion: "win11",
-            toPrefix: runtime.prefixURL
-        )
+        do {
+            try WineRegistryManager.applyPrefixSettings(
+                enableRetinaMode: preferences.enableRetinaMode,
+                windowsVersion: "win11",
+                toPrefix: runtime.prefixURL
+            )
+        } catch {
+            onLog(
+                .warning,
+                "Could not update Wine prefix display settings: \(error.localizedDescription)"
+            )
+        }
 
         // Recover any files hidden by a previously interrupted launch before starting.
         restoreHiddenFiles(in: installDirectory, relativePaths: Self.petitPlanetHiddenVulkanFiles)
@@ -155,7 +163,7 @@ public struct GameLauncher: Sendable {
         }
 
         let modeDescription =
-            preferences.enableCompatibilityLayer && runtime.steamShimURL != nil
+            preferences.enableCompatibilityLayer
             ? "DXMT · \(preferences.enableMSync ? "MSync" : "ESync") · Compat"
             : "DXMT · \(preferences.enableMSync ? "MSync" : "ESync")"
         onLog(.command, "Launching PetitPlanet.exe (\(modeDescription))")
@@ -172,11 +180,10 @@ public struct GameLauncher: Sendable {
         let elapsed = max(Date().timeIntervalSince(startedAt), 0)
 
         if result.exitCode != 0 {
-            let tail = result.output.split(separator: "\n").suffix(3).joined(separator: " | ")
             throw CommandError.nonZeroExit(
                 executable: "PetitPlanet.exe",
                 exitCode: result.exitCode,
-                tailOutput: tail
+                tailOutput: result.tailOutput()
             )
         }
 

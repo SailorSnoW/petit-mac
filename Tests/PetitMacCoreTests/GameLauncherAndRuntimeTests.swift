@@ -6,23 +6,8 @@ import Testing
 private final class RecordingCommandRunner: CommandRunning, @unchecked Sendable {
     private let lock = NSLock()
     var recordedInvocations: [(URL, [String], [String: String]?)] = []
-    var onRunHook: (@Sendable () -> Void)?
+    var onRunHook: (@Sendable (URL, [String], [String: String]?) throws -> Void)?
     var exitCode: Int32 = 0
-
-    func run(
-        executableURL: URL,
-        arguments: [String],
-        currentDirectoryURL: URL?,
-        onOutputLine: (@Sendable (String) -> Void)?
-    ) async throws -> CommandResult {
-        try await run(
-            executableURL: executableURL,
-            arguments: arguments,
-            currentDirectoryURL: currentDirectoryURL,
-            environment: nil,
-            onOutputLine: onOutputLine
-        )
-    }
 
     func run(
         executableURL: URL,
@@ -34,8 +19,30 @@ private final class RecordingCommandRunner: CommandRunning, @unchecked Sendable 
         lock.withLock {
             recordedInvocations.append((executableURL, arguments, environment))
         }
-        onRunHook?()
+        try onRunHook?(executableURL, arguments, environment)
         return CommandResult(exitCode: exitCode, output: "")
+    }
+}
+
+private struct StubArtifactDownloader: ArtifactDownloading {
+    func download(
+        artifact: UpstreamArtifact,
+        to destinationURL: URL,
+        onProgress: @escaping @Sendable (DownloadProgress) -> Void
+    ) async throws -> URL {
+        try FileManager.default.createDirectory(
+            at: destinationURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("archive-\(artifact.name)".utf8).write(to: destinationURL)
+        onProgress(
+            DownloadProgress(
+                bytesReceived: artifact.expectedByteCount,
+                totalBytes: artifact.expectedByteCount,
+                bytesPerSecond: 1_000_000
+            )
+        )
+        return destinationURL
     }
 }
 
@@ -91,6 +98,24 @@ struct GameLauncherAndRuntimeTests {
         #expect(plan.environment["MTL_HUD_ENABLED"] == "1")
         #expect(plan.environment["DXMT_CONFIG"] == "d3d11.preferredMaxFrameRate=60")
         #expect(plan.hiddenRelativePaths == GameLauncher.petitPlanetHiddenVulkanFiles)
+
+        let runtimeWithoutShim = RuntimeInspection(
+            runtimeRoot: tempDir,
+            prefixURL: prefixURL,
+            wineBundleURL: tempDir,
+            wineBinaryURL: wineBin,
+            wineserverURL: wineserver,
+            wineVersion: "WS12WineSikarugir11.0_1",
+            isPrefixInitialized: true,
+            steamShimURL: nil
+        )
+        #expect(throws: GameLaunchError.steamShimUnavailable) {
+            _ = try GameLauncher.buildLaunchPlan(
+                installDirectory: tempDir,
+                runtime: runtimeWithoutShim,
+                preferences: prefs
+            )
+        }
     }
 
     @Test("Temporarily hides vulkan-1.dll during launch and restores it on exit")
@@ -116,7 +141,7 @@ struct GameLauncherAndRuntimeTests {
         let runner = RecordingCommandRunner()
         let lock = NSLock()
         nonisolated(unsafe) var wasHiddenDuringLaunch = false
-        runner.onRunHook = {
+        runner.onRunHook = { _, _, _ in
             let exists = FileManager.default.fileExists(atPath: vulkanDLL.path)
             lock.withLock {
                 wasHiddenDuringLaunch = !exists
@@ -204,5 +229,77 @@ struct GameLauncherAndRuntimeTests {
         #expect(WineRegistryManager.readRetinaMode(prefixURL: tempDir) == true)
         let content = try String(contentsOf: userReg, encoding: .utf8)
         #expect(content.contains("\"Version\"=\"win11\""))
+    }
+
+    @Test("Installs Wine runtime, Proton shim, and initializes isolated Windows 11 prefix")
+    func runtimeManagerInstallsAndInspects() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "petitmac-runtime-mgr-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let runtimeRoot = tempRoot.appendingPathComponent("Runtime", isDirectory: true)
+        let prefixURL = tempRoot.appendingPathComponent("Prefix", isDirectory: true)
+        let cacheDir = tempRoot.appendingPathComponent("Cache", isDirectory: true)
+
+        let runner = RecordingCommandRunner()
+        runner.onRunHook = { executable, arguments, _ in
+            let fm = FileManager.default
+            if executable.lastPathComponent == "tar",
+                let destIndex = arguments.firstIndex(of: "-C"),
+                destIndex + 1 < arguments.count
+            {
+                let dest = URL(fileURLWithPath: arguments[destIndex + 1])
+                let binDir = dest.appendingPathComponent("wswine.bundle/bin", isDirectory: true)
+                try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
+                for name in ["wine", "wineserver"] {
+                    let bin = binDir.appendingPathComponent(name)
+                    try Data("#!/bin/sh\n".utf8).write(to: bin)
+                    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
+                }
+                try Data("WS12WineSikarugir11.0_1\n".utf8).write(
+                    to: dest.appendingPathComponent("wswine.bundle/version")
+                )
+            } else if executable.lastPathComponent == "ditto", arguments.count >= 3 {
+                let dest = URL(fileURLWithPath: arguments[2])
+                try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+                try Data([0x4D, 0x5A]).write(to: dest.appendingPathComponent("steam64.exe"))
+            } else if executable.lastPathComponent == "wine", arguments == ["wineboot", "-u"] {
+                try fm.createDirectory(at: prefixURL, withIntermediateDirectories: true)
+                try Data("reg".utf8).write(to: prefixURL.appendingPathComponent("system.reg"))
+                try "WINE REGISTRY Version 2\n".write(
+                    to: prefixURL.appendingPathComponent("user.reg"),
+                    atomically: true,
+                    encoding: .utf8
+                )
+            }
+        }
+
+        let manager = RuntimeManager(
+            runtimeRoot: runtimeRoot,
+            prefixURL: prefixURL,
+            cacheDirectory: cacheDir,
+            downloader: StubArtifactDownloader(),
+            runner: runner
+        )
+
+        #expect(!manager.inspect().isReadyForDirectLaunch)
+
+        let installed = try await manager.installOrRepairRuntime(
+            includeSteamShim: true,
+            enableRetinaMode: true,
+            onProgress: { _ in },
+            onLog: { _, _ in }
+        )
+
+        #expect(installed.isWineInstalled)
+        #expect(installed.isSteamShimInstalled)
+        #expect(installed.isPrefixInitialized)
+        #expect(installed.isReadyForDirectLaunch)
+        #expect(installed.shortWineLabel == "Wine 11.0")
+        #expect(!installed.needsEngineUpgrade(pinnedVersion: "11.0_1"))
+        #expect(installed.needsEngineUpgrade(pinnedVersion: "11.0_2"))
+        #expect(WineRegistryManager.readRetinaMode(prefixURL: prefixURL) == true)
     }
 }

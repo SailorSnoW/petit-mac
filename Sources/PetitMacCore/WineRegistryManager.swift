@@ -11,63 +11,33 @@ public enum WineRegistryError: LocalizedError {
     }
 }
 
-public struct WineDisplaySettings: Sendable, Equatable {
-    public var enableRetinaMode: Bool
-    public var hideLauncherTitleBar: Bool
-
-    public init(
-        enableRetinaMode: Bool = true,
-        hideLauncherTitleBar: Bool = true
-    ) {
-        self.enableRetinaMode = enableRetinaMode
-        self.hideLauncherTitleBar = hideLauncherTitleBar
-    }
-}
-
 public enum WineRegistryManager {
     private static let macDriverSection = #"Software\\Wine\\Mac Driver"#
     private static let desktopSection = #"Control Panel\\Desktop"#
     private static let wineFontsSection = #"Software\\Wine\\Fonts"#
+    private static let wineSection = #"Software\\Wine"#
     private static let retinaLogPixels = "dword:000000c0"  // 192 DPI (200%)
     private static let standardLogPixels = "dword:00000060"  // 96 DPI (100%)
-
-    public static func userRegistryURL(for wrapperURL: URL) -> URL {
-        WrapperPaths(wrapperURL: wrapperURL).userRegistryURL
-    }
 
     public static func userRegistryURL(inPrefix prefixURL: URL) -> URL {
         prefixURL.appendingPathComponent("user.reg")
     }
 
-    public static func readRetinaMode(wrapperURL: URL) -> Bool? {
-        readRetinaMode(userRegistryURL: userRegistryURL(for: wrapperURL))
-    }
-
     public static func readRetinaMode(prefixURL: URL) -> Bool? {
-        readRetinaMode(userRegistryURL: userRegistryURL(inPrefix: prefixURL))
-    }
-
-    private static func readRetinaMode(userRegistryURL registryURL: URL) -> Bool? {
-        guard let content = try? String(contentsOf: registryURL, encoding: .utf8) else {
-            return nil
-        }
-        guard
-            let raw = readValue(
-                in: content,
-                section: macDriverSection,
-                key: "RetinaMode"
-            )
+        let registryURL = userRegistryURL(inPrefix: prefixURL)
+        guard let content = try? String(contentsOf: registryURL, encoding: .utf8),
+            let raw = readValue(in: content, section: macDriverSection, key: "RetinaMode")
         else {
             return nil
         }
-        let unquoted = unquoteStringValue(raw).lowercased()
-        if unquoted == "y" || unquoted == "1" || unquoted == "true" {
+        switch unquoteStringValue(raw).lowercased() {
+        case "y", "1", "true":
             return true
-        }
-        if unquoted == "n" || unquoted == "0" || unquoted == "false" {
+        case "n", "0", "false":
             return false
+        default:
+            return nil
         }
-        return nil
     }
 
     public static func applyPrefixSettings(
@@ -106,7 +76,7 @@ public enum WineRegistryManager {
         )
         updated = setValue(
             in: updated,
-            section: #"Software\\Wine"#,
+            section: wineSection,
             key: "Version",
             rawValue: "\"\(windowsVersion)\""
         )
@@ -114,140 +84,6 @@ public enum WineRegistryManager {
         if updated != original {
             try updated.write(to: registryURL, atomically: true, encoding: .utf8)
         }
-    }
-
-    public static func applyDisplaySettings(
-        _ settings: WineDisplaySettings,
-        launcherExecutableName: String = "launcher.exe",
-        to wrapperURL: URL
-    ) throws {
-        let registryURL = userRegistryURL(for: wrapperURL)
-        guard FileManager.default.fileExists(atPath: registryURL.path) else {
-            throw WineRegistryError.registryNotFound(registryURL)
-        }
-
-        let original = try String(contentsOf: registryURL, encoding: .utf8)
-        var updated = original
-
-        let retinaValue = settings.enableRetinaMode ? #""Y""# : #""N""#
-        let logPixelsValue = settings.enableRetinaMode ? retinaLogPixels : standardLogPixels
-        let decoratedValue = settings.hideLauncherTitleBar ? #""N""# : #""Y""#
-
-        updated = setValue(
-            in: updated,
-            section: macDriverSection,
-            key: "RetinaMode",
-            rawValue: retinaValue
-        )
-        updated = setValue(
-            in: updated,
-            section: desktopSection,
-            key: "LogPixels",
-            rawValue: logPixelsValue
-        )
-        updated = setValue(
-            in: updated,
-            section: wineFontsSection,
-            key: "LogPixels",
-            rawValue: logPixelsValue
-        )
-        for executableName in borderlessLauncherExecutables(primary: launcherExecutableName) {
-            updated = setValue(
-                in: updated,
-                section: appDefaultsX11Section(for: executableName),
-                key: "Decorated",
-                rawValue: decoratedValue
-            )
-        }
-
-        if updated != original {
-            try updated.write(to: registryURL, atomically: true, encoding: .utf8)
-        }
-    }
-
-    /// Applies recommended Retina/HiDPI and borderless HoYoPlay defaults to an existing prefix
-    /// without overriding an explicit user choice for `RetinaMode`.
-    public static func ensureDisplayDefaults(
-        defaultRetinaMode: Bool = true,
-        launcherExecutableName: String = "launcher.exe",
-        to wrapperURL: URL
-    ) throws {
-        let registryURL = userRegistryURL(for: wrapperURL)
-        guard FileManager.default.fileExists(atPath: registryURL.path) else {
-            return
-        }
-
-        let original = try String(contentsOf: registryURL, encoding: .utf8)
-        var updated = original
-
-        let existingRetina = readRetinaMode(wrapperURL: wrapperURL)
-        let effectiveRetina = existingRetina ?? defaultRetinaMode
-        if existingRetina == nil {
-            let retinaValue = effectiveRetina ? #""Y""# : #""N""#
-            let logPixelsValue = effectiveRetina ? retinaLogPixels : standardLogPixels
-            updated = setValue(
-                in: updated,
-                section: macDriverSection,
-                key: "RetinaMode",
-                rawValue: retinaValue
-            )
-            updated = setValue(
-                in: updated,
-                section: desktopSection,
-                key: "LogPixels",
-                rawValue: logPixelsValue
-            )
-            updated = setValue(
-                in: updated,
-                section: wineFontsSection,
-                key: "LogPixels",
-                rawValue: logPixelsValue
-            )
-        }
-
-        for executableName in borderlessLauncherExecutables(primary: launcherExecutableName) {
-            let appSection = appDefaultsX11Section(for: executableName)
-            if readValue(in: updated, section: appSection, key: "Decorated") == nil {
-                updated = setValue(
-                    in: updated,
-                    section: appSection,
-                    key: "Decorated",
-                    rawValue: #""N""#
-                )
-            }
-        }
-
-        if updated != original {
-            try updated.write(to: registryURL, atomically: true, encoding: .utf8)
-        }
-    }
-
-    public static func launcherExecutableName(from programPath: String?) -> String {
-        guard let programPath, !programPath.isEmpty else {
-            return "launcher.exe"
-        }
-        let candidate = (programPath as NSString).lastPathComponent
-        if candidate.lowercased().hasSuffix(".exe"),
-            candidate.lowercased() != "nothing.exe"
-        {
-            return candidate
-        }
-        return "launcher.exe"
-    }
-
-    private static func borderlessLauncherExecutables(primary: String) -> [String] {
-        // HoYoPlay's `launcher.exe` is a bootstrapper that spawns `HYP.exe` for the actual UI window.
-        var result: [String] = []
-        for candidate in [primary, "HYP.exe"] {
-            if !result.contains(where: { $0.caseInsensitiveCompare(candidate) == .orderedSame }) {
-                result.append(candidate)
-            }
-        }
-        return result
-    }
-
-    private static func appDefaultsX11Section(for executableName: String) -> String {
-        #"Software\\Wine\\AppDefaults\\\#(executableName)\\X11 Driver"#
     }
 
     private static func readValue(

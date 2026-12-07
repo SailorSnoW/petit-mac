@@ -119,8 +119,7 @@ public struct SophonClient: Sendable {
     }
 
     public static func md5Hex(of data: Data) -> String {
-        let digest = Insecure.MD5.hash(data: data)
-        return digest.map { String(format: "%02x", $0) }.joined()
+        HexEncoder.encode(Insecure.MD5.hash(data: data))
     }
 
     public static func md5Hex(ofFileAt fileURL: URL) throws -> String {
@@ -132,8 +131,7 @@ public struct SophonClient: Sendable {
             guard let chunk, !chunk.isEmpty else { break }
             hasher.update(data: chunk)
         }
-        let digest = hasher.finalize()
-        return digest.map { String(format: "%02x", $0) }.joined()
+        return HexEncoder.encode(hasher.finalize())
     }
 
     public static func parseBuildResponse(_ data: Data) throws -> SophonBuild {

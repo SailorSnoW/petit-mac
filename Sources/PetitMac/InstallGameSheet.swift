@@ -4,6 +4,7 @@ import SwiftUI
 struct InstallGameSheet: View {
     @Bindable var viewModel: LauncherViewModel
     @Environment(\.dismiss) private var dismiss
+    @State private var freeSpaceBytes: Int64 = 0
 
     private var selectedVoicesList: [VoiceLanguage] {
         VoiceLanguage.allCases.filter { viewModel.draftSelectedVoices.contains($0) }
@@ -11,10 +12,6 @@ struct InstallGameSheet: View {
 
     private var estimate: (downloadBytes: Int64, diskBytes: Int64)? {
         viewModel.remoteBuild?.downloadEstimate(voices: selectedVoicesList)
-    }
-
-    private var freeSpaceBytes: Int64 {
-        StorageInspector.availableCapacity(for: viewModel.draftInstallDirectory)
     }
 
     private var hasEnoughDiskSpace: Bool {
@@ -49,7 +46,7 @@ struct InstallGameSheet: View {
                 sectionHeader("Location")
 
                 HStack(spacing: 10) {
-                    Text(abbreviate(viewModel.draftInstallDirectory.path))
+                    Text(LauncherConfiguration.abbreviatePath(viewModel.draftInstallDirectory.path))
                         .font(.callout.monospaced())
                         .foregroundStyle(PetitStyle.inkPrimary)
                         .lineLimit(1)
@@ -218,6 +215,12 @@ struct InstallGameSheet: View {
         .frame(width: 470)
         .background(PetitStyle.canvas)
         .preferredColorScheme(.dark)
+        .task(id: viewModel.draftInstallDirectory) {
+            let dir = viewModel.draftInstallDirectory
+            freeSpaceBytes = await Task.detached(priority: .utility) {
+                StorageInspector.availableCapacity(for: dir)
+            }.value
+        }
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -240,10 +243,5 @@ struct InstallGameSheet: View {
                 .font(.caption.monospacedDigit().weight(.medium))
                 .foregroundStyle(valueColor)
         }
-    }
-
-    private func abbreviate(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
     }
 }

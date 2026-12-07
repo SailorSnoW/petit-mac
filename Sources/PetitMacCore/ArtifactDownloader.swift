@@ -2,7 +2,6 @@ import Foundation
 
 public enum DownloadError: LocalizedError, Equatable {
     case invalidHTTPResponse(statusCode: Int)
-    case invalidWindowsExecutable
     case cancelled
 
     public var isCancelled: Bool {
@@ -14,8 +13,6 @@ public enum DownloadError: LocalizedError, Equatable {
         switch self {
         case .invalidHTTPResponse(let statusCode):
             "Server error while downloading (HTTP \(statusCode))."
-        case .invalidWindowsExecutable:
-            "Downloaded file is not a valid Windows executable (.exe)."
         case .cancelled:
             "Download cancelled."
         }
@@ -26,13 +23,6 @@ public protocol ArtifactDownloading: Sendable {
     func download(
         artifact: UpstreamArtifact,
         to destinationURL: URL,
-        onProgress: @escaping @Sendable (DownloadProgress) -> Void
-    ) async throws -> URL
-
-    func downloadLatestExecutable(
-        from url: URL,
-        to destinationURL: URL,
-        expectedByteCount: Int64,
         onProgress: @escaping @Sendable (DownloadProgress) -> Void
     ) async throws -> URL
 }
@@ -73,43 +63,15 @@ public final class URLSessionArtifactDownloader: ArtifactDownloading, @unchecked
             from: artifact.url,
             to: destinationURL,
             expectedTotalBytes: artifact.expectedByteCount,
-            configuration: .default,
             onProgress: onProgress
         )
 
-        try ChecksumVerifier.verify(fileURL: destinationURL, expectedSHA256: artifact.sha256)
-        return destinationURL
-    }
-
-    public func downloadLatestExecutable(
-        from url: URL,
-        to destinationURL: URL,
-        expectedByteCount: Int64 = 230_000_000,
-        onProgress: @escaping @Sendable (DownloadProgress) -> Void
-    ) async throws -> URL {
-        try Task.checkCancellation()
-        let fileManager = FileManager.default
-        try fileManager.createDirectory(
-            at: destinationURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        if fileManager.fileExists(atPath: destinationURL.path) {
+        do {
+            try ChecksumVerifier.verify(fileURL: destinationURL, expectedSHA256: artifact.sha256)
+        } catch {
             try? fileManager.removeItem(at: destinationURL)
+            throw error
         }
-
-        try await performDownload(
-            from: url,
-            to: destinationURL,
-            expectedTotalBytes: expectedByteCount,
-            configuration: .ephemeral,
-            onProgress: onProgress
-        )
-
-        guard ExecutableValidator.isValidWindowsExecutable(at: destinationURL) else {
-            try? fileManager.removeItem(at: destinationURL)
-            throw DownloadError.invalidWindowsExecutable
-        }
-
         return destinationURL
     }
 
@@ -117,7 +79,6 @@ public final class URLSessionArtifactDownloader: ArtifactDownloading, @unchecked
         from url: URL,
         to destinationURL: URL,
         expectedTotalBytes: Int64,
-        configuration: URLSessionConfiguration,
         onProgress: @escaping @Sendable (DownloadProgress) -> Void
     ) async throws {
         let coordinator = DownloadCoordinator(
@@ -126,8 +87,9 @@ public final class URLSessionArtifactDownloader: ArtifactDownloading, @unchecked
             onProgress: onProgress
         )
 
+        let config = URLSessionConfiguration.ephemeral
         let session = URLSession(
-            configuration: configuration,
+            configuration: config,
             delegate: coordinator,
             delegateQueue: nil
         )

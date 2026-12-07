@@ -118,6 +118,10 @@ struct HoYoPlayServiceTests {
                     {
                       "id": "s3",
                       "icon": { "url": "", "link": "https://www.youtube.com/@PetitPlanetGame" }
+                    },
+                    {
+                      "id": "s4",
+                      "icon": { "url": "", "link": "https://youtu.be/duplicate-youtube" }
                     }
                   ]
                 }

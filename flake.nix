@@ -1,5 +1,5 @@
 {
-  description = "Petit Mac - Unofficial macOS launcher for Petit Planet (SwiftUI + Sikarugir/DXMT)";
+  description = "Petit Mac - Unofficial macOS launcher for Petit Planet (SwiftUI + Wine 11/DXMT + Sophon)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";

@@ -84,11 +84,9 @@ public struct HoYoPlayBranchInfo: Codable, Equatable, Sendable {
 
 public struct HoYoPlayHighlights: Codable, Equatable, Sendable {
     public let link: URL
-    public let iconFilename: String?
 
-    public init(link: URL, iconFilename: String? = nil) {
+    public init(link: URL) {
         self.link = link
-        self.iconFilename = iconFilename
     }
 }
 
@@ -138,7 +136,6 @@ public struct ResolvedHoYoPlayAssets: Equatable, Sendable {
     public let backgroundURL: URL?
     public let themeURL: URL?
     public let logoURL: URL?
-    public let highlightsIconURL: URL?
 
     public init(
         snapshot: HoYoPlaySnapshot,
@@ -154,7 +151,6 @@ public struct ResolvedHoYoPlayAssets: Equatable, Sendable {
         self.backgroundURL = existingFile(snapshot.backgroundFilename)
         self.themeURL = existingFile(snapshot.themeFilename)
         self.logoURL = existingFile(snapshot.logoFilename)
-        self.highlightsIconURL = existingFile(snapshot.highlights?.iconFilename)
     }
 }
 
@@ -166,7 +162,9 @@ public struct URLSessionHTTPFetcher: HTTPDataFetching {
     private let session: URLSession
 
     public init(timeoutInterval: TimeInterval = 30) {
-        let config = URLSessionConfiguration.default
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = timeoutInterval
         config.timeoutIntervalForResource = timeoutInterval * 2
         self.session = URLSession(configuration: config)
@@ -192,7 +190,7 @@ public actor HoYoPlayService {
     private static let maxImageBytes = 20 * 1024 * 1024
     private static let cacheTTL: TimeInterval = 6 * 3600
 
-    private let cacheDirectory: URL
+    public nonisolated let cacheDirectory: URL
     private let fetcher: any HTTPDataFetching
     private let now: @Sendable () -> Date
 
@@ -250,26 +248,17 @@ public actor HoYoPlayService {
         let previous = cached?.snapshot
 
         let backgroundSourceURL = basicInfo?.backgroundURL ?? gameDisplay?.backgroundURL
-        let backgroundFilename =
-            await cacheAsset(from: backgroundSourceURL, prefix: "bg")
-            ?? previous?.backgroundFilename
-
-        let themeFilename =
-            await cacheAsset(from: basicInfo?.themeURL, prefix: "theme")
-            ?? previous?.themeFilename
-
         let logoSourceURL = gameDisplay?.topLeftLogoURL ?? gameDisplay?.logoURL
-        let logoFilename =
-            await cacheAsset(from: logoSourceURL, prefix: "logo")
-            ?? previous?.logoFilename
 
-        var highlights = previous?.highlights
-        if let link = basicInfo?.highlightsLink {
-            let iconFile =
-                await cacheAsset(from: basicInfo?.highlightsIconURL, prefix: "highlights")
-                ?? previous?.highlights?.iconFilename
-            highlights = HoYoPlayHighlights(link: link, iconFilename: iconFile)
-        }
+        async let fetchedBackground = cacheAsset(from: backgroundSourceURL, prefix: "bg")
+        async let fetchedTheme = cacheAsset(from: basicInfo?.themeURL, prefix: "theme")
+        async let fetchedLogo = cacheAsset(from: logoSourceURL, prefix: "logo")
+
+        let backgroundFilename = await fetchedBackground ?? previous?.backgroundFilename
+        let themeFilename = await fetchedTheme ?? previous?.themeFilename
+        let logoFilename = await fetchedLogo ?? previous?.logoFilename
+        let highlights =
+            basicInfo?.highlightsLink.map(HoYoPlayHighlights.init(link:)) ?? previous?.highlights
 
         let snapshot = HoYoPlaySnapshot(
             fetchedAt: now(),
@@ -402,7 +391,7 @@ public actor HoYoPlayService {
 
     private func shortHash(_ string: String) -> String {
         let digest = SHA256.hash(data: Data(string.utf8))
-        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return HexEncoder.encode(digest.prefix(8))
     }
 
     // MARK: - JSON Parsing
@@ -410,7 +399,6 @@ public actor HoYoPlayService {
     struct ParsedBasicInfo {
         let backgroundURL: URL?
         let themeURL: URL?
-        let highlightsIconURL: URL?
         let highlightsLink: URL?
     }
 
@@ -448,7 +436,6 @@ public actor HoYoPlayService {
         return ParsedBasicInfo(
             backgroundURL: background.background?.url.flatMap(URL.init(string:)),
             themeURL: background.theme?.url.flatMap(URL.init(string:)),
-            highlightsIconURL: background.icon?.url.flatMap(URL.init(string:)),
             highlightsLink: sanitizeBrowserLink(background.icon?.link)
         )
     }
@@ -509,10 +496,12 @@ public actor HoYoPlayService {
             )
         }
 
+        var seenLabels: Set<String> = []
         var socialLinks: [HoYoPlaySocialLink] = []
         for item in content.social_media_list ?? [] {
             guard let url = sanitizeBrowserLink(item.icon?.link) else { continue }
             let presentation = HoYoPlaySocialLink.presentation(for: url)
+            guard seenLabels.insert(presentation.label).inserted else { continue }
             socialLinks.append(
                 HoYoPlaySocialLink(
                     id: item.id,
@@ -521,6 +510,9 @@ public actor HoYoPlayService {
                     link: url
                 )
             )
+            if socialLinks.count == 5 {
+                break
+            }
         }
 
         return ParsedContent(posts: posts, socialLinks: socialLinks)
@@ -564,7 +556,6 @@ private struct APIGameRef: Decodable {
 
 private struct APILinkedImage: Decodable {
     let url: String?
-    let hover_url: String?
     let link: String?
 }
 

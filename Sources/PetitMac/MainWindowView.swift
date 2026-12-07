@@ -5,7 +5,6 @@ import SwiftUI
 struct MainWindowView: View {
     @Bindable var viewModel: LauncherViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isProgressHovered = false
 
     var body: some View {
         ZStack {
@@ -323,25 +322,7 @@ struct MainWindowView: View {
     }
 
     private var resolvedSocialLinks: [HoYoPlaySocialLink] {
-        guard let links = viewModel.assets?.snapshot.socialLinks else { return [] }
-        var seenLabels: Set<String> = []
-        var result: [HoYoPlaySocialLink] = []
-        for item in links {
-            let presentation = HoYoPlaySocialLink.presentation(for: item.link)
-            guard seenLabels.insert(presentation.label).inserted else { continue }
-            result.append(
-                HoYoPlaySocialLink(
-                    id: item.id,
-                    label: presentation.label,
-                    symbolName: presentation.symbolName,
-                    link: item.link
-                )
-            )
-            if result.count == 5 {
-                break
-            }
-        }
-        return result
+        viewModel.assets?.snapshot.socialLinks ?? []
     }
 
     @ViewBuilder
@@ -470,9 +451,6 @@ struct MainWindowView: View {
     private var actionHintText: String? {
         if viewModel.isBusy {
             let detail = viewModel.progressDetail
-            if isProgressHovered, !detail.isEmpty {
-                return detail
-            }
             if viewModel.activeOperation == .installingGame
                 || viewModel.activeOperation == .updatingGame
             {
@@ -669,9 +647,6 @@ struct MainWindowView: View {
             tint: .black.opacity(0.46),
             borderColor: PetitStyle.starGold.opacity(0.38)
         )
-        .onHover { hovered in
-            isProgressHovered = hovered
-        }
     }
 
     private var primaryButtonTitle: String {

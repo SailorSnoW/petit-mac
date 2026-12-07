@@ -36,14 +36,16 @@ struct CachedLocalImage: View {
             }
             let shouldTrim = trimTransparentPadding
             let decoded = await Task.detached(priority: .userInitiated) {
-                guard let loaded = NSImage(contentsOf: url) else {
+                guard !Task.isCancelled, let loaded = NSImage(contentsOf: url) else {
                     return nil as NSImage?
                 }
                 if shouldTrim {
+                    guard !Task.isCancelled else { return nil }
                     return Self.trimTransparentMargins(from: loaded) ?? loaded
                 }
                 return loaded
             }.value
+            guard !Task.isCancelled else { return }
             image = decoded
         }
     }
@@ -83,14 +85,16 @@ struct CachedLocalImage: View {
         var maxY = -1
         let alphaThreshold: UInt8 = 8
 
-        for y in 0..<height {
-            let rowOffset = y * bytesPerRow
-            for x in 0..<width {
-                if buffer[rowOffset + x * 4 + 3] > alphaThreshold {
-                    if x < minX { minX = x }
-                    if x > maxX { maxX = x }
-                    if y < minY { minY = y }
-                    if y > maxY { maxY = y }
+        buffer.withUnsafeBufferPointer { pixels in
+            for y in 0..<height {
+                let rowOffset = y * bytesPerRow
+                for x in 0..<width {
+                    if pixels[rowOffset + x * 4 + 3] > alphaThreshold {
+                        if x < minX { minX = x }
+                        if x > maxX { maxX = x }
+                        if y < minY { minY = y }
+                        if y > maxY { maxY = y }
+                    }
                 }
             }
         }

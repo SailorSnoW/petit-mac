@@ -168,9 +168,9 @@ struct DiagnosticsSheet: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(PetitStyle.border.opacity(0.45), lineWidth: 1)
                 )
-                .onChange(of: filteredLogs.count) { _, _ in
-                    if let last = filteredLogs.last {
-                        proxy.scrollTo(last.id, anchor: .bottom)
+                .onChange(of: filteredLogs.last?.id) { _, lastID in
+                    if let lastID {
+                        proxy.scrollTo(lastID, anchor: .bottom)
                     }
                 }
             }

@@ -48,18 +48,7 @@ public struct RuntimeInspection: Equatable, Sendable {
 
     public func needsEngineUpgrade(pinnedVersion: String) -> Bool {
         guard isWineInstalled, let wineVersion else { return false }
-        let installed = WineVersionParser.versionNumbers(in: wineVersion)
-        let pinned = WineVersionParser.versionNumbers(in: pinnedVersion)
-        guard !installed.isEmpty, !pinned.isEmpty else { return false }
-        let count = max(installed.count, pinned.count)
-        for index in 0..<count {
-            let lhs = index < installed.count ? installed[index] : 0
-            let rhs = index < pinned.count ? pinned[index] : 0
-            if lhs != rhs {
-                return lhs < rhs
-            }
-        }
-        return false
+        return WineVersionParser.isVersion(wineVersion, olderThan: pinnedVersion)
     }
 }
 
@@ -78,7 +67,6 @@ public struct RuntimeSetupProgress: Equatable, Sendable {
 public enum RuntimeManagerError: LocalizedError, Equatable {
     case wineBinaryMissing
     case steamShimMissing
-    case extractionFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -86,8 +74,6 @@ public enum RuntimeManagerError: LocalizedError, Equatable {
             "Wine executable could not be found inside the extracted runtime bundle."
         case .steamShimMissing:
             "steam64.exe could not be found inside the extracted compatibility shim archive."
-        case .extractionFailed(let detail):
-            "Runtime extraction failed: \(detail)"
         }
     }
 }
@@ -131,6 +117,7 @@ public struct RuntimeManager: Sendable {
             .split(separator: "\n")
             .first
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
 
         let systemReg = prefixURL.appendingPathComponent("system.reg")
         let isPrefixInit = fileManager.fileExists(atPath: systemReg.path)
@@ -194,11 +181,18 @@ public struct RuntimeManager: Sendable {
                 onLog: onLog
             )
         } else {
-            try? WineRegistryManager.applyPrefixSettings(
-                enableRetinaMode: enableRetinaMode,
-                windowsVersion: "win11",
-                toPrefix: prefixURL
-            )
+            do {
+                try WineRegistryManager.applyPrefixSettings(
+                    enableRetinaMode: enableRetinaMode,
+                    windowsVersion: "win11",
+                    toPrefix: prefixURL
+                )
+            } catch {
+                onLog(
+                    .warning,
+                    "Could not update Wine prefix settings: \(error.localizedDescription)"
+                )
+            }
         }
 
         let finalInspection = inspect()
@@ -227,7 +221,7 @@ public struct RuntimeManager: Sendable {
             throw CommandError.nonZeroExit(
                 executable: "softwareupdate",
                 exitCode: result.exitCode,
-                tailOutput: tail(result.output)
+                tailOutput: result.tailOutput()
             )
         }
     }
@@ -276,8 +270,8 @@ public struct RuntimeManager: Sendable {
         }
 
         let fileManager = FileManager.default
-        let stagingDir = fileManager.temporaryDirectory.appendingPathComponent(
-            "petitmac-wine-\(UUID().uuidString)",
+        let stagingDir = runtimeRoot.appendingPathComponent(
+            ".staging-wine-\(UUID().uuidString)",
             isDirectory: true
         )
         try fileManager.createDirectory(at: stagingDir, withIntermediateDirectories: true)
@@ -303,7 +297,7 @@ public struct RuntimeManager: Sendable {
             throw CommandError.nonZeroExit(
                 executable: "tar",
                 exitCode: result.exitCode,
-                tailOutput: tail(result.output)
+                tailOutput: result.tailOutput()
             )
         }
 
@@ -348,8 +342,8 @@ public struct RuntimeManager: Sendable {
         }
 
         let fileManager = FileManager.default
-        let stagingDir = fileManager.temporaryDirectory.appendingPathComponent(
-            "petitmac-shim-\(UUID().uuidString)",
+        let stagingDir = runtimeRoot.appendingPathComponent(
+            ".staging-shim-\(UUID().uuidString)",
             isDirectory: true
         )
         try fileManager.createDirectory(at: stagingDir, withIntermediateDirectories: true)
@@ -367,7 +361,7 @@ public struct RuntimeManager: Sendable {
             throw CommandError.nonZeroExit(
                 executable: "ditto",
                 exitCode: result.exitCode,
-                tailOutput: tail(result.output)
+                tailOutput: result.tailOutput()
             )
         }
 
@@ -425,7 +419,7 @@ public struct RuntimeManager: Sendable {
             throw CommandError.nonZeroExit(
                 executable: "wineboot",
                 exitCode: result.exitCode,
-                tailOutput: tail(result.output)
+                tailOutput: result.tailOutput()
             )
         }
 
@@ -439,11 +433,18 @@ public struct RuntimeManager: Sendable {
             )
         }
 
-        try? WineRegistryManager.applyPrefixSettings(
-            enableRetinaMode: enableRetinaMode,
-            windowsVersion: "win11",
-            toPrefix: prefixURL
-        )
+        do {
+            try WineRegistryManager.applyPrefixSettings(
+                enableRetinaMode: enableRetinaMode,
+                windowsVersion: "win11",
+                toPrefix: prefixURL
+            )
+        } catch {
+            onLog(
+                .warning,
+                "Could not apply Wine prefix settings: \(error.localizedDescription)"
+            )
+        }
 
         onLog(
             .info, "Isolated Windows 11 prefix ready (Retina: \(enableRetinaMode ? "on" : "off")).")
@@ -509,9 +510,5 @@ public struct RuntimeManager: Sendable {
             }
             throw error
         }
-    }
-
-    private func tail(_ output: String) -> String {
-        output.split(separator: "\n").suffix(3).joined(separator: " | ")
     }
 }

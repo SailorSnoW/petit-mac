@@ -89,7 +89,7 @@ final class LauncherViewModel {
     var draftInstallDirectory: URL
     var draftSelectedVoices: Set<VoiceLanguage>
 
-    private let inspector: any WrapperInspecting
+    private let inspector: any SystemInspecting
     private let stateStore: GameStateStore
     private let hoYoPlayService: HoYoPlayService
     private let sophonClient: SophonClient
@@ -100,10 +100,11 @@ final class LauncherViewModel {
 
     private var activeTask: Task<Void, Never>?
     private var gameTask: Task<Void, Never>?
+    private var isStoppingGame = false
     private var didStartBootstrap = false
 
     init(
-        inspector: any WrapperInspecting = WrapperInspector(),
+        inspector: any SystemInspecting = SystemInspector(),
         stateStore: GameStateStore = GameStateStore(),
         hoYoPlayService: HoYoPlayService = HoYoPlayService(),
         sophonClient: SophonClient = SophonClient(),
@@ -285,10 +286,6 @@ final class LauncherViewModel {
         appVersion.displayLabel
     }
 
-    var appVersionDetail: String {
-        appVersion.detailedLabel
-    }
-
     var menuBarSymbolName: String {
         if isGameRunning {
             return "play.circle.fill"
@@ -308,11 +305,11 @@ final class LauncherViewModel {
     }
 
     var abbreviatedInstallPath: String {
-        Self.abbreviatePath(gameRecord.installDirectoryPath)
+        LauncherConfiguration.abbreviatePath(gameRecord.installDirectoryPath)
     }
 
     var abbreviatedRuntimePath: String {
-        Self.abbreviatePath(runtimeManager.runtimeRoot.path)
+        LauncherConfiguration.abbreviatePath(runtimeManager.runtimeRoot.path)
     }
 
     // MARK: - Lifecycle & Refresh
@@ -335,8 +332,13 @@ final class LauncherViewModel {
     func refreshState() {
         systemStatus = inspector.inspectSystem()
         runtimeInspection = runtimeManager.inspect()
-        gameRecord = Self.reconcileRecordWithDisk(gameRecord)
-        persistRecord()
+        if !isBusy {
+            let reconciled = Self.reconcileRecordWithDisk(gameRecord)
+            if reconciled != gameRecord {
+                gameRecord = reconciled
+                persistRecord()
+            }
+        }
         Task {
             await refreshStorageSummary()
         }
@@ -366,8 +368,8 @@ final class LauncherViewModel {
         let runtimeDir = runtimeManager.runtimeRoot
         let prefixDir = runtimeManager.prefixURL
         let cacheDirs = [
-            LauncherConfiguration.cacheDirectoryURL(),
-            LauncherConfiguration.hoYoPlayCacheDirectoryURL(),
+            runtimeManager.cacheDirectory,
+            hoYoPlayService.cacheDirectory,
         ]
         let summary = await Task.detached(priority: .utility) {
             StorageInspector.inspect(
@@ -544,8 +546,6 @@ final class LauncherViewModel {
         }
         persistRecord()
 
-        let hoYoPlay = hoYoPlayService
-        let client = sophonClient
         let installer = sophonInstaller
         let manager = runtimeManager
         let shouldSetupRuntime = needsRuntimeSetup
@@ -557,19 +557,7 @@ final class LauncherViewModel {
 
         activeTask = Task {
             do {
-                let build: SophonBuild
-                if let existing = remoteBuild {
-                    build = existing
-                } else {
-                    guard let branch = await hoYoPlay.fetchLatestBranchInfo() else {
-                        throw SophonError.invalidBuildResponse(
-                            "Could not reach HoYoPlay branch API."
-                        )
-                    }
-                    let fetched = try await client.fetchBuild(branch: branch)
-                    remoteBuild = fetched
-                    build = fetched
-                }
+                let build = try await resolveRemoteBuild()
 
                 _ = try await installer.installOrRepair(
                     build: build,
@@ -630,27 +618,13 @@ final class LauncherViewModel {
 
         let destination = gameRecord.installDirectoryURL
         let voices = gameRecord.selectedVoices.isEmpty ? [.english] : gameRecord.selectedVoices
-        let hoYoPlay = hoYoPlayService
-        let client = sophonClient
         let installer = sophonInstaller
         let onLog = makeLogHandler()
         let onSophonProgress = makeSophonProgressHandler()
 
         activeTask = Task {
             do {
-                let build: SophonBuild
-                if let existing = remoteBuild {
-                    build = existing
-                } else {
-                    guard let branch = await hoYoPlay.fetchLatestBranchInfo() else {
-                        throw SophonError.invalidBuildResponse(
-                            "Could not reach HoYoPlay branch API."
-                        )
-                    }
-                    let fetched = try await client.fetchBuild(branch: branch)
-                    remoteBuild = fetched
-                    build = fetched
-                }
+                let build = try await resolveRemoteBuild()
 
                 let summary = try await installer.installOrRepair(
                     build: build,
@@ -689,8 +663,11 @@ final class LauncherViewModel {
             reportError("PetitPlanet.exe was not found in \"\(folderURL.lastPathComponent)\".")
             return
         }
+        gameLauncher.recoverInterruptedSession(in: folderURL)
         gameRecord.installDirectoryPath = folderURL.path
-        gameRecord.installedVersion = remoteVersionTag ?? gameRecord.installedVersion ?? "1.0.0"
+        if let remote = remoteVersionTag {
+            gameRecord.installedVersion = remote
+        }
         gameRecord.status = .installed
         draftInstallDirectory = folderURL
         persistRecord()
@@ -710,6 +687,7 @@ final class LauncherViewModel {
         guard isGameInstalled, !needsRuntimeSetup, !isBusy, !isGameRunning else { return }
         errorBanner = nil
         isGameRunning = true
+        isStoppingGame = false
 
         let installDir = gameRecord.installDirectoryURL
         let runtime = runtimeInspection
@@ -725,16 +703,22 @@ final class LauncherViewModel {
                     preferences: prefs,
                     onLog: onLog
                 )
-                isGameRunning = false
+                if !isStoppingGame {
+                    isGameRunning = false
+                }
                 gameTask = nil
                 recordPlaySession(seconds: elapsed)
                 appendLog(.info, "Petit Planet exited cleanly.")
             } catch is CancellationError {
-                isGameRunning = false
+                if !isStoppingGame {
+                    isGameRunning = false
+                }
                 gameTask = nil
                 appendLog(.info, "Petit Planet session stopped.")
             } catch {
-                isGameRunning = false
+                if !isStoppingGame {
+                    isGameRunning = false
+                }
                 gameTask = nil
                 reportError(error.localizedDescription)
             }
@@ -742,16 +726,20 @@ final class LauncherViewModel {
     }
 
     func stopGame() {
-        guard isGameRunning else { return }
+        guard isGameRunning, !isStoppingGame else { return }
+        isStoppingGame = true
         let runtime = runtimeInspection
         let installDir = gameRecord.installDirectoryURL
         let launcher = gameLauncher
         let onLog = makeLogHandler()
-        gameTask?.cancel()
+        let runningTask = gameTask
         gameTask = nil
+        runningTask?.cancel()
 
         Task {
+            await runningTask?.value
             await launcher.stop(runtime: runtime, installDirectory: installDir, onLog: onLog)
+            isStoppingGame = false
             isGameRunning = false
         }
     }
@@ -779,11 +767,18 @@ final class LauncherViewModel {
         preferences.enableRetinaMode = enabled
         persistPreferences()
         if runtimeInspection.isPrefixInitialized {
-            try? WineRegistryManager.applyPrefixSettings(
-                enableRetinaMode: enabled,
-                windowsVersion: "win11",
-                toPrefix: runtimeInspection.prefixURL
-            )
+            do {
+                try WineRegistryManager.applyPrefixSettings(
+                    enableRetinaMode: enabled,
+                    windowsVersion: "win11",
+                    toPrefix: runtimeInspection.prefixURL
+                )
+            } catch {
+                appendLog(
+                    .warning,
+                    "Could not update Retina setting in Wine prefix: \(error.localizedDescription)"
+                )
+            }
         }
         appendLog(
             .info, enabled ? "Retina resolution (HiDPI) enabled." : "Retina resolution disabled.")
@@ -818,8 +813,8 @@ final class LauncherViewModel {
         guard !isBusy else { return }
         let fileManager = FileManager.default
         let targets = [
-            LauncherConfiguration.cacheDirectoryURL(),
-            LauncherConfiguration.hoYoPlayCacheDirectoryURL(),
+            runtimeManager.cacheDirectory,
+            hoYoPlayService.cacheDirectory,
         ]
         for target in targets where fileManager.fileExists(atPath: target.path) {
             try? fileManager.removeItem(at: target)
@@ -846,33 +841,23 @@ final class LauncherViewModel {
 
     func uninstallGame() {
         guard !isBusy && !isGameRunning else { return }
-        let dir = gameRecord.installDirectoryURL
-        if FileManager.default.fileExists(atPath: dir.path) {
-            do {
-                try FileManager.default.removeItem(at: dir)
-            } catch {
-                reportError("Could not remove game folder: \(error.localizedDescription)")
-                return
-            }
-        }
-        gameRecord.status = .notInstalled
-        gameRecord.installedVersion = nil
-        gameRecord.installedBuildID = nil
-        persistRecord()
+        guard removeGameFilesOnDisk() else { return }
         appendLog(.info, "Uninstalled Petit Planet game files.")
         Task { await refreshStorageSummary() }
     }
 
     func resetEverything() {
         guard !isBusy && !isGameRunning else { return }
-        uninstallGame()
+        guard removeGameFilesOnDisk() else { return }
         do {
             try runtimeManager.resetRuntime()
-            let cacheURL = LauncherConfiguration.hoYoPlayCacheDirectoryURL()
+            let cacheURL = hoYoPlayService.cacheDirectory
             if FileManager.default.fileExists(atPath: cacheURL.path) {
                 try? FileManager.default.removeItem(at: cacheURL)
             }
             runtimeInspection = runtimeManager.inspect()
+            assets = nil
+            remoteBuild = nil
             gameRecord.totalPlaySeconds = 0
             gameRecord.lastPlayedAt = nil
             persistRecord()
@@ -885,6 +870,23 @@ final class LauncherViewModel {
         } catch {
             reportError(error.localizedDescription)
         }
+    }
+
+    private func removeGameFilesOnDisk() -> Bool {
+        let dir = gameRecord.installDirectoryURL
+        if FileManager.default.fileExists(atPath: dir.path) {
+            do {
+                try FileManager.default.removeItem(at: dir)
+            } catch {
+                reportError("Could not remove game folder: \(error.localizedDescription)")
+                return false
+            }
+        }
+        gameRecord.status = .notInstalled
+        gameRecord.installedVersion = nil
+        gameRecord.installedBuildID = nil
+        persistRecord()
+        return true
     }
 
     // MARK: - Finder & Browser Helpers
@@ -961,6 +963,18 @@ final class LauncherViewModel {
 
     // MARK: - Private Helpers
 
+    private func resolveRemoteBuild() async throws -> SophonBuild {
+        if let existing = remoteBuild {
+            return existing
+        }
+        guard let branch = await hoYoPlayService.fetchLatestBranchInfo() else {
+            throw SophonError.invalidBuildResponse("Could not reach HoYoPlay branch API.")
+        }
+        let fetched = try await sophonClient.fetchBuild(branch: branch)
+        remoteBuild = fetched
+        return fetched
+    }
+
     private func handleCancelledDownload() {
         if gameRecord.status == .installing {
             gameRecord.status = .paused
@@ -1029,13 +1043,5 @@ final class LauncherViewModel {
             reconciled.status = .notInstalled
         }
         return reconciled
-    }
-
-    private static func abbreviatePath(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if path.hasPrefix(home) {
-            return "~" + path.dropFirst(home.count)
-        }
-        return path
     }
 }

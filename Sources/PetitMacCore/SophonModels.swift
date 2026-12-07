@@ -230,7 +230,7 @@ public struct SophonManifest: Equatable, Sendable {
 
         // Type 64 entries represent directories created implicitly from file paths.
         if type == 64 { return nil }
-        guard type == 0, let rawPath = path, let md5 else {
+        guard type == 0, let rawPath = path, let md5, size >= 0 else {
             return nil
         }
 
@@ -267,7 +267,9 @@ public struct SophonManifest: Equatable, Sendable {
             }
         }
 
-        guard let id, !id.isEmpty, let decodedMD5 else {
+        guard let id, !id.isEmpty, let decodedMD5,
+            offset >= 0, compressedSize >= 0, decodedSize >= 0
+        else {
             throw ProtobufError.truncated
         }
         return SophonChunkRef(
@@ -301,7 +303,6 @@ public enum SophonError: LocalizedError, Equatable {
     case unsafeRelativePath(String)
     case checksumMismatch(file: String)
     case missingManifest(String)
-    case cancelled
 
     public var errorDescription: String? {
         switch self {
@@ -315,8 +316,6 @@ public enum SophonError: LocalizedError, Equatable {
             "Integrity verification failed for \(file)."
         case .missingManifest(let category):
             "Required game manifest missing: \(category)."
-        case .cancelled:
-            "Operation paused or cancelled."
         }
     }
 }
@@ -325,7 +324,6 @@ public enum SophonOperationPhase: String, Equatable, Sendable {
     case fetchingMetadata
     case verifying
     case downloading
-    case finalizing
     case completed
 
     public var displayLabel: String {
@@ -336,8 +334,6 @@ public enum SophonOperationPhase: String, Equatable, Sendable {
             "Verifying files"
         case .downloading:
             "Downloading"
-        case .finalizing:
-            "Finalizing"
         case .completed:
             "Completed"
         }

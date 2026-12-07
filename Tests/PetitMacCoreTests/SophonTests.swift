@@ -112,6 +112,30 @@ struct SophonTests {
         }
     }
 
+    @Test("Decompresses highly-compressible RLE Zstandard frame exceeding output chunk buffer")
+    func zstdDecompressionExceedingSingleOutputBuffer() throws {
+        // Construct a valid zstd frame with two RLE blocks of 128 KB each (256 KB total),
+        // which is larger than ZSTD_DStreamOutSize() (128 KB) while consuming only 15 input bytes.
+        // Header: Magic (4) + FHD 0xA0 (Single_Segment=1, FCS_Field_Size=2 -> 4-byte FCS)
+        // FCS: 262_144 (0x00040000 little-endian)
+        // Block 1: last=0, type=1 (RLE), size=131_072 -> header = (131072 << 3) | (1 << 1) | 0 = 0x100002
+        //   3-byte LE: 0x02, 0x00, 0x10, followed by byte 0x41 ('A')
+        // Block 2: last=1, type=1 (RLE), size=131_072 -> header = (131072 << 3) | (1 << 1) | 1 = 0x100003
+        //   3-byte LE: 0x03, 0x00, 0x10, followed by byte 0x42 ('B')
+        let frame = Data([
+            0x28, 0xB5, 0x2F, 0xFD,
+            0xA0,
+            0x00, 0x00, 0x04, 0x00,
+            0x02, 0x00, 0x10, 0x41,
+            0x03, 0x00, 0x10, 0x42,
+        ])
+
+        let decoded = try ZstdDecoder.decompress(frame)
+        #expect(decoded.count == 262_144)
+        #expect(decoded.prefix(131_072).allSatisfy { $0 == 0x41 })
+        #expect(decoded.suffix(131_072).allSatisfy { $0 == 0x42 })
+    }
+
     @Test("Decodes Sophon manifest protobuf and blocks unsafe path traversal")
     func manifestDecodeAndPathSafety() throws {
         let chunk = TestProtobufBuilder.makeChunk(
@@ -249,6 +273,7 @@ struct SophonTests {
         var fullFile = Data()
         fullFile.append(part1)
         fullFile.append(part2)
+        let configPayload = Data("quality=high\n".utf8)
 
         let chunk1 = TestProtobufBuilder.makeChunk(
             id: "c1",
@@ -264,15 +289,39 @@ struct SophonTests {
             compressedSize: Int64(part2.count),
             decodedSize: Int64(part2.count)
         )
-        let fileEntry = TestProtobufBuilder.makeFileEntry(
+        let configChunk = TestProtobufBuilder.makeChunk(
+            id: "c_cfg",
+            decodedMD5: SophonClient.md5Hex(of: configPayload),
+            offset: 0,
+            compressedSize: Int64(configPayload.count),
+            decodedSize: Int64(configPayload.count)
+        )
+        let multiChunkFile = TestProtobufBuilder.makeFileEntry(
             path: "PetitPlanet.exe",
             size: Int64(fullFile.count),
             md5: SophonClient.md5Hex(of: fullFile),
             chunks: [chunk1, chunk2]
         )
-        let manifestBytes = TestProtobufBuilder.bytesField(1, fileEntry)
+        let singleChunkFile = TestProtobufBuilder.makeFileEntry(
+            path: "PetitPlanet_Data/config.ini",
+            size: Int64(configPayload.count),
+            md5: SophonClient.md5Hex(of: configPayload),
+            chunks: [configChunk]
+        )
+        let emptyFile = TestProtobufBuilder.makeFileEntry(
+            path: "PetitPlanet_Data/empty.flag",
+            size: 0,
+            md5: SophonClient.md5Hex(of: Data()),
+            chunks: []
+        )
+
+        var manifestBytes = Data()
+        manifestBytes.append(TestProtobufBuilder.bytesField(1, multiChunkFile))
+        manifestBytes.append(TestProtobufBuilder.bytesField(1, singleChunkFile))
+        manifestBytes.append(TestProtobufBuilder.bytesField(1, emptyFile))
         let manifestMD5 = SophonClient.md5Hex(of: manifestBytes)
 
+        let totalBytes = Int64(fullFile.count + configPayload.count)
         let descriptor = SophonManifestDescriptor(
             categoryID: "10260",
             matchingField: "game",
@@ -284,10 +333,10 @@ struct SophonTests {
             chunkURLPrefix: "https://autopatchos.hygxbgd.com/chunks",
             isManifestCompressed: false,
             isChunkCompressed: false,
-            compressedTotalBytes: Int64(fullFile.count),
-            uncompressedTotalBytes: Int64(fullFile.count),
-            fileCount: 1,
-            chunkCount: 2
+            compressedTotalBytes: totalBytes,
+            uncompressedTotalBytes: totalBytes,
+            fileCount: 3,
+            chunkCount: 3
         )
         let build = SophonBuild(buildID: "b1", tag: "1.0.0", manifests: [descriptor])
 
@@ -295,11 +344,12 @@ struct SophonTests {
             "https://autopatchos.hygxbgd.com/manifests/m1": (manifestBytes, 200),
             "https://autopatchos.hygxbgd.com/chunks/c1": (part1, 200),
             "https://autopatchos.hygxbgd.com/chunks/c2": (part2, 200),
+            "https://autopatchos.hygxbgd.com/chunks/c_cfg": (configPayload, 200),
         ])
 
         let installer = SophonInstaller(client: SophonClient(fetcher: http), maxConcurrentChunks: 2)
 
-        // 1. Fresh install
+        // 1. Fresh install (multi-chunk, single-chunk, and empty file)
         let first = try await installer.installOrRepair(
             build: build,
             voices: [],
@@ -308,11 +358,19 @@ struct SophonTests {
             onLog: { _, _ in }
         )
         #expect(
-            first == SophonVerificationSummary(totalFiles: 1, verifiedFiles: 0, repairedFiles: 1))
+            first == SophonVerificationSummary(totalFiles: 3, verifiedFiles: 0, repairedFiles: 3))
         let installedData = try Data(contentsOf: tempDir.appendingPathComponent("PetitPlanet.exe"))
         #expect(installedData == fullFile)
+        let installedConfig = try Data(
+            contentsOf: tempDir.appendingPathComponent("PetitPlanet_Data/config.ini"))
+        #expect(installedConfig == configPayload)
+        #expect(
+            FileManager.default.fileExists(
+                atPath: tempDir.appendingPathComponent("PetitPlanet_Data/empty.flag").path
+            )
+        )
 
-        // 2. Re-run verifies intact file and downloads nothing
+        // 2. Re-run verifies intact files and downloads nothing
         let second = try await installer.installOrRepair(
             build: build,
             voices: [],
@@ -321,9 +379,9 @@ struct SophonTests {
             onLog: { _, _ in }
         )
         #expect(
-            second == SophonVerificationSummary(totalFiles: 1, verifiedFiles: 1, repairedFiles: 0))
+            second == SophonVerificationSummary(totalFiles: 3, verifiedFiles: 3, repairedFiles: 0))
 
-        // 3. Corrupt file and verify repair restores it
+        // 3. Corrupt one file and verify repair restores only that file
         try Data("corrupted".utf8).write(to: tempDir.appendingPathComponent("PetitPlanet.exe"))
         let third = try await installer.installOrRepair(
             build: build,
@@ -333,7 +391,7 @@ struct SophonTests {
             onLog: { _, _ in }
         )
         #expect(
-            third == SophonVerificationSummary(totalFiles: 1, verifiedFiles: 0, repairedFiles: 1))
+            third == SophonVerificationSummary(totalFiles: 3, verifiedFiles: 2, repairedFiles: 1))
         let repairedData = try Data(contentsOf: tempDir.appendingPathComponent("PetitPlanet.exe"))
         #expect(repairedData == fullFile)
     }

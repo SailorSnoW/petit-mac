@@ -9,6 +9,13 @@ public struct CommandResult: Sendable, Equatable {
         self.exitCode = exitCode
         self.output = output
     }
+
+    public func tailOutput(maxLines: Int = 3) -> String {
+        output
+            .split(separator: "\n")
+            .suffix(max(1, maxLines))
+            .joined(separator: " | ")
+    }
 }
 
 public enum CommandError: LocalizedError {
@@ -33,27 +40,21 @@ public protocol CommandRunning: Sendable {
         environment: [String: String]?,
         onOutputLine: (@Sendable (String) -> Void)?
     ) async throws -> CommandResult
-
-    func run(
-        executableURL: URL,
-        arguments: [String],
-        currentDirectoryURL: URL?,
-        onOutputLine: (@Sendable (String) -> Void)?
-    ) async throws -> CommandResult
 }
 
 extension CommandRunning {
     public func run(
         executableURL: URL,
         arguments: [String],
-        currentDirectoryURL: URL?,
-        environment: [String: String]?,
-        onOutputLine: (@Sendable (String) -> Void)?
+        currentDirectoryURL: URL? = nil,
+        environment: [String: String]? = nil,
+        onOutputLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> CommandResult {
         try await run(
             executableURL: executableURL,
             arguments: arguments,
             currentDirectoryURL: currentDirectoryURL,
+            environment: environment,
             onOutputLine: onOutputLine
         )
     }
@@ -64,21 +65,6 @@ public struct ProcessCommandRunner: CommandRunning {
 
     public init(maxRetainedLines: Int = 200) {
         self.maxRetainedLines = max(1, maxRetainedLines)
-    }
-
-    public func run(
-        executableURL: URL,
-        arguments: [String],
-        currentDirectoryURL: URL? = nil,
-        onOutputLine: (@Sendable (String) -> Void)? = nil
-    ) async throws -> CommandResult {
-        try await run(
-            executableURL: executableURL,
-            arguments: arguments,
-            currentDirectoryURL: currentDirectoryURL,
-            environment: nil,
-            onOutputLine: onOutputLine
-        )
     }
 
     public func run(

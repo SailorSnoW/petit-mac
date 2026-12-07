@@ -13,6 +13,75 @@ public struct SophonVerificationSummary: Equatable, Sendable {
 }
 
 public actor SophonInstaller {
+    private struct FileWorkItem: Sendable {
+        let descriptor: SophonManifestDescriptor
+        let file: SophonFileEntry
+    }
+
+    private struct DownloadProgressTracker {
+        let startedAt = Date()
+        let alreadyValidBytes: Int64
+        let totalUncompressedBytes: Int64
+        let totalFiles: Int
+        let onProgress: @Sendable (SophonProgress) -> Void
+
+        var sessionDownloadedBytes: Int64 = 0
+        var completedFiles: Int
+        var lastReportAt = Date.distantPast
+
+        init(
+            alreadyValidBytes: Int64,
+            totalUncompressedBytes: Int64,
+            verifiedFiles: Int,
+            totalFiles: Int,
+            onProgress: @escaping @Sendable (SophonProgress) -> Void
+        ) {
+            self.alreadyValidBytes = alreadyValidBytes
+            self.totalUncompressedBytes = totalUncompressedBytes
+            self.completedFiles = verifiedFiles
+            self.totalFiles = totalFiles
+            self.onProgress = onProgress
+        }
+
+        mutating func recordChunk(bytes: Int64, currentFile: String) {
+            sessionDownloadedBytes += bytes
+            emit(currentFile: currentFile, force: false)
+        }
+
+        mutating func recordCompletedFile(bytes: Int64, currentFile: String) {
+            sessionDownloadedBytes += bytes
+            completedFiles += 1
+            emit(currentFile: currentFile, force: completedFiles == totalFiles)
+        }
+
+        mutating func recordCompletedMultiChunkFile(currentFile: String) {
+            completedFiles += 1
+            emit(currentFile: currentFile, force: completedFiles == totalFiles)
+        }
+
+        private mutating func emit(currentFile: String, force: Bool) {
+            let now = Date()
+            guard force || now.timeIntervalSince(lastReportAt) >= 0.12 else { return }
+            lastReportAt = now
+            let elapsed = max(now.timeIntervalSince(startedAt), 0.1)
+            let speed = Double(sessionDownloadedBytes) / elapsed
+            onProgress(
+                SophonProgress(
+                    phase: .downloading,
+                    completedBytes: min(
+                        alreadyValidBytes + sessionDownloadedBytes,
+                        totalUncompressedBytes
+                    ),
+                    totalBytes: totalUncompressedBytes,
+                    bytesPerSecond: speed,
+                    completedFiles: completedFiles,
+                    totalFiles: totalFiles,
+                    currentFile: currentFile
+                )
+            )
+        }
+    }
+
     private let client: SophonClient
     private let maxConcurrentChunks: Int
 
@@ -53,7 +122,7 @@ public actor SophonInstaller {
             "Fetching \(descriptors.count) Sophon manifest(s) for Petit Planet \(build.tag)…"
         )
 
-        var workItems: [(descriptor: SophonManifestDescriptor, file: SophonFileEntry)] = []
+        var workItems: [FileWorkItem] = []
         var seenPaths = Set<String>()
 
         for descriptor in descriptors {
@@ -62,7 +131,7 @@ public actor SophonInstaller {
             for file in manifest.files {
                 let key = file.relativePath.lowercased()
                 if seenPaths.insert(key).inserted {
-                    workItems.append((descriptor, file))
+                    workItems.append(FileWorkItem(descriptor: descriptor, file: file))
                 }
             }
         }
@@ -75,7 +144,7 @@ public actor SophonInstaller {
         )
 
         // Phase 1: Verify already-present files (enables instant resume, update, and repair).
-        var missingOrCorrupt: [(descriptor: SophonManifestDescriptor, file: SophonFileEntry)] = []
+        var missingOrCorrupt: [FileWorkItem] = []
         var verifiedFiles = 0
         var alreadyValidBytes: Int64 = 0
 
@@ -84,8 +153,10 @@ public actor SophonInstaller {
             let destination = installDirectory.appendingPathComponent(item.file.relativePath)
 
             if isFileValid(
-                at: destination, expectedSize: item.file.size, expectedMD5: item.file.md5)
-            {
+                at: destination,
+                expectedSize: item.file.size,
+                expectedMD5: item.file.md5
+            ) {
                 verifiedFiles += 1
                 alreadyValidBytes += item.file.size
             } else {
@@ -130,68 +201,83 @@ public actor SophonInstaller {
             "Downloading \(missingOrCorrupt.count) file(s) (\(ByteCountFormatter.string(fromByteCount: bytesToDownload, countStyle: .file)))…"
         )
 
-        // Phase 2: Download missing/updated files with chunk-level concurrency & verification.
-        let startedAt = Date()
-        var sessionDownloadedBytes: Int64 = 0
-        var completedCount = verifiedFiles
-        var lastReportAt = Date.distantPast
-
+        // Pre-create all required parent directories once before concurrent writes.
+        var createdDirectories = Set<String>()
         for item in missingOrCorrupt {
-            try Task.checkCancellation()
-            let destination = installDirectory.appendingPathComponent(item.file.relativePath)
-            let parent = destination.deletingLastPathComponent()
-            try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+            let parent =
+                installDirectory
+                .appendingPathComponent(item.file.relativePath)
+                .deletingLastPathComponent()
+            if createdDirectories.insert(parent.path).inserted {
+                try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+            }
+        }
 
-            if item.file.size == 0 || item.file.chunks.isEmpty {
-                try Data().write(to: destination, options: .atomic)
-            } else {
-                try await downloadAndAssembleFile(
-                    descriptor: item.descriptor,
-                    file: item.file,
-                    to: destination
-                ) { chunkBytes in
-                    sessionDownloadedBytes += chunkBytes
-                    let now = Date()
-                    if now.timeIntervalSince(lastReportAt) >= 0.15 {
-                        lastReportAt = now
-                        let elapsed = max(now.timeIntervalSince(startedAt), 0.1)
-                        let speed = Double(sessionDownloadedBytes) / elapsed
-                        onProgress(
-                            SophonProgress(
-                                phase: .downloading,
-                                completedBytes: alreadyValidBytes + sessionDownloadedBytes,
-                                totalBytes: totalUncompressedBytes,
-                                bytesPerSecond: speed,
-                                completedFiles: completedCount,
-                                totalFiles: totalFiles,
-                                currentFile: item.file.relativePath
-                            )
+        // Phase 2: Download missing/updated files.
+        // Single-chunk/empty files are downloaded concurrently across files;
+        // large multi-chunk files use chunk-level concurrency.
+        var tracker = DownloadProgressTracker(
+            alreadyValidBytes: alreadyValidBytes,
+            totalUncompressedBytes: totalUncompressedBytes,
+            verifiedFiles: verifiedFiles,
+            totalFiles: totalFiles,
+            onProgress: onProgress
+        )
+
+        let singleChunkItems = missingOrCorrupt.filter {
+            $0.file.size == 0 || $0.file.chunks.count <= 1
+        }
+        let multiChunkItems = missingOrCorrupt.filter {
+            $0.file.size > 0 && $0.file.chunks.count > 1
+        }
+
+        if !singleChunkItems.isEmpty {
+            let client = self.client
+            let concurrency = min(maxConcurrentChunks, singleChunkItems.count)
+
+            try await withThrowingTaskGroup(of: (Int64, String).self) { group in
+                var nextIndex = 0
+
+                func enqueueNext() {
+                    guard nextIndex < singleChunkItems.count else { return }
+                    let item = singleChunkItems[nextIndex]
+                    nextIndex += 1
+                    let destination = installDirectory.appendingPathComponent(
+                        item.file.relativePath
+                    )
+                    group.addTask {
+                        let written = try await Self.downloadSingleChunkOrEmptyFile(
+                            client: client,
+                            descriptor: item.descriptor,
+                            file: item.file,
+                            to: destination
                         )
+                        return (written, item.file.relativePath)
                     }
                 }
-            }
 
-            completedCount += 1
-            let now = Date()
-            let elapsed = max(now.timeIntervalSince(startedAt), 0.1)
-            let speed = Double(sessionDownloadedBytes) / elapsed
-            if now.timeIntervalSince(lastReportAt) >= 0.12 || completedCount == totalFiles {
-                lastReportAt = now
-                onProgress(
-                    SophonProgress(
-                        phase: .downloading,
-                        completedBytes: min(
-                            alreadyValidBytes + sessionDownloadedBytes,
-                            totalUncompressedBytes
-                        ),
-                        totalBytes: totalUncompressedBytes,
-                        bytesPerSecond: speed,
-                        completedFiles: completedCount,
-                        totalFiles: totalFiles,
-                        currentFile: item.file.relativePath
-                    )
-                )
+                for _ in 0..<concurrency {
+                    enqueueNext()
+                }
+
+                while let (writtenBytes, relativePath) = try await group.next() {
+                    try Task.checkCancellation()
+                    tracker.recordCompletedFile(bytes: writtenBytes, currentFile: relativePath)
+                    enqueueNext()
+                }
             }
+        }
+
+        for item in multiChunkItems {
+            try Task.checkCancellation()
+            let destination = installDirectory.appendingPathComponent(item.file.relativePath)
+            try await downloadAndAssembleMultiChunkFile(
+                descriptor: item.descriptor,
+                file: item.file,
+                to: destination,
+                tracker: &tracker
+            )
+            tracker.recordCompletedMultiChunkFile(currentFile: item.file.relativePath)
         }
 
         onLog(
@@ -215,11 +301,74 @@ public actor SophonInstaller {
         )
     }
 
-    private func downloadAndAssembleFile(
+    private static func downloadSingleChunkOrEmptyFile(
+        client: SophonClient,
+        descriptor: SophonManifestDescriptor,
+        file: SophonFileEntry,
+        to destination: URL
+    ) async throws -> Int64 {
+        try Task.checkCancellation()
+
+        if file.size == 0 || file.chunks.isEmpty {
+            try Data().write(to: destination, options: .atomic)
+            return 0
+        }
+
+        let chunk = file.chunks[0]
+        let decodedData = try await fetchChunkWithRetry(
+            client: client,
+            descriptor: descriptor,
+            chunk: chunk
+        )
+
+        let fileManager = FileManager.default
+        let partURL = destination.deletingLastPathComponent().appendingPathComponent(
+            ".\(destination.lastPathComponent).petitmac-part"
+        )
+        if fileManager.fileExists(atPath: partURL.path) {
+            try? fileManager.removeItem(at: partURL)
+        }
+        defer {
+            if fileManager.fileExists(atPath: partURL.path) {
+                try? fileManager.removeItem(at: partURL)
+            }
+        }
+
+        let fastPathVerified =
+            chunk.fileOffset == 0
+            && Int64(decodedData.count) == file.size
+            && chunk.decodedMD5.lowercased() == file.md5.lowercased()
+
+        if fastPathVerified {
+            try decodedData.write(to: partURL)
+        } else {
+            fileManager.createFile(atPath: partURL.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: partURL)
+            do {
+                try handle.truncate(atOffset: UInt64(file.size))
+                try handle.seek(toOffset: UInt64(chunk.fileOffset))
+                try handle.write(contentsOf: decodedData)
+                try handle.close()
+            } catch {
+                try? handle.close()
+                throw error
+            }
+
+            let actualMD5 = try SophonClient.md5Hex(ofFileAt: partURL)
+            guard actualMD5 == file.md5.lowercased() else {
+                throw SophonError.checksumMismatch(file: file.relativePath)
+            }
+        }
+
+        try replaceFileAtomically(at: destination, with: partURL)
+        return Int64(decodedData.count)
+    }
+
+    private func downloadAndAssembleMultiChunkFile(
         descriptor: SophonManifestDescriptor,
         file: SophonFileEntry,
         to destination: URL,
-        onChunkBytes: (Int64) -> Void
+        tracker: inout DownloadProgressTracker
     ) async throws {
         let fileManager = FileManager.default
         let partURL = destination.deletingLastPathComponent().appendingPathComponent(
@@ -273,11 +422,13 @@ public actor SophonInstaller {
                     try Task.checkCancellation()
                     try handle.seek(toOffset: UInt64(offset))
                     try handle.write(contentsOf: decodedData)
-                    onChunkBytes(Int64(decodedData.count))
+                    tracker.recordChunk(
+                        bytes: Int64(decodedData.count),
+                        currentFile: file.relativePath
+                    )
                     enqueueNext()
                 }
             }
-            try handle.synchronize()
             try handle.close()
         } catch {
             try? handle.close()
@@ -289,10 +440,16 @@ public actor SophonInstaller {
             throw SophonError.checksumMismatch(file: file.relativePath)
         }
 
+        try Self.replaceFileAtomically(at: destination, with: partURL)
+    }
+
+    private static func replaceFileAtomically(at destination: URL, with source: URL) throws {
+        let fileManager = FileManager.default
         if fileManager.fileExists(atPath: destination.path) {
-            try fileManager.removeItem(at: destination)
+            _ = try fileManager.replaceItemAt(destination, withItemAt: source)
+        } else {
+            try fileManager.moveItem(at: source, to: destination)
         }
-        try fileManager.moveItem(at: partURL, to: destination)
     }
 
     private static func fetchChunkWithRetry(
