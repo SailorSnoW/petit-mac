@@ -179,7 +179,8 @@ public struct ResolvedHoYoPlayAssets: Equatable, Sendable {
             return fileManager.fileExists(atPath: url.path) ? url : nil
         }
         self.backgroundURL = existingFile(snapshot.backgroundFilename)
-        self.videoURL = existingFile(snapshot.videoFilename)
+        self.videoURL =
+            snapshot.hasVideoBackground == false ? nil : existingFile(snapshot.videoFilename)
         self.themeURL = existingFile(snapshot.themeFilename)
         self.logoURL = existingFile(snapshot.logoFilename)
     }
@@ -202,7 +203,13 @@ public struct URLSessionHTTPFetcher: HTTPDataFetching {
     }
 
     public func data(from url: URL) async throws -> (Data, Int) {
-        let (data, response) = try await session.data(from: url)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(from: url)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        }
         guard let httpResponse = response as? HTTPURLResponse else {
             throw DownloadError.invalidHTTPResponse(statusCode: -1)
         }
@@ -325,17 +332,35 @@ public actor HoYoPlayService {
         )
 
         let backgroundFilename = await fetchedBackground ?? previous?.backgroundFilename
-        let videoFilename = await fetchedVideo ?? previous?.videoFilename
+        let videoResult = await fetchedVideo
+        let themeResult = await fetchedTheme
+        let logoResult = await fetchedLogo
+
+        let videoFilename: String? =
+            if let basicInfo {
+                basicInfo.videoURL == nil ? nil : (videoResult ?? previous?.videoFilename)
+            } else {
+                videoResult ?? previous?.videoFilename
+            }
         let hasVideoBackground: Bool? =
             if let basicInfo {
                 basicInfo.videoURL != nil
             } else {
                 previous?.hasVideoBackground
             }
-        let themeFilename = await fetchedTheme ?? previous?.themeFilename
-        let logoFilename = await fetchedLogo ?? previous?.logoFilename
-        let highlights =
-            basicInfo?.highlightsLink.map(HoYoPlayHighlights.init(link:)) ?? previous?.highlights
+        let themeFilename: String? =
+            if let basicInfo {
+                basicInfo.themeURL == nil ? nil : (themeResult ?? previous?.themeFilename)
+            } else {
+                themeResult ?? previous?.themeFilename
+            }
+        let logoFilename = logoResult ?? previous?.logoFilename
+        let highlights: HoYoPlayHighlights? =
+            if let basicInfo {
+                basicInfo.highlightsLink.map(HoYoPlayHighlights.init(link:))
+            } else {
+                previous?.highlights
+            }
 
         let snapshot = HoYoPlaySnapshot(
             fetchedAt: now(),
@@ -356,6 +381,8 @@ public actor HoYoPlayService {
             let indexURL = cacheDirectory.appendingPathComponent("snapshot.json")
             try? encoded.write(to: indexURL, options: .atomic)
         }
+
+        pruneOrphanedMediaFiles(keeping: snapshot)
 
         return ResolvedHoYoPlayAssets(snapshot: snapshot, cacheDirectory: cacheDirectory)
     }
@@ -455,6 +482,37 @@ public actor HoYoPlayService {
             return filename
         } catch {
             return nil
+        }
+    }
+
+    private func pruneOrphanedMediaFiles(keeping snapshot: HoYoPlaySnapshot) {
+        let activeFiles = Set(
+            [
+                snapshot.backgroundFilename,
+                snapshot.videoFilename,
+                snapshot.themeFilename,
+                snapshot.logoFilename,
+            ].compactMap { $0 }
+        )
+        let managedPrefixes = ["bg-", "video-", "theme-", "logo-"]
+        let fileManager = FileManager.default
+        guard
+            let entries = try? fileManager.contentsOfDirectory(
+                at: cacheDirectory,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            )
+        else {
+            return
+        }
+        for url in entries {
+            let name = url.lastPathComponent
+            guard managedPrefixes.contains(where: { name.hasPrefix($0) }),
+                !activeFiles.contains(name)
+            else {
+                continue
+            }
+            try? fileManager.removeItem(at: url)
         }
     }
 

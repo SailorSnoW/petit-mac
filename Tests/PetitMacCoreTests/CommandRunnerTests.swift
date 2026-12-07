@@ -88,6 +88,26 @@ func processCommandRunnerDoesNotDeadlockOnInheritedPipeFD() async throws {
     #expect(result.output.contains("parent-done"))
 }
 
+@Test
+func processCommandRunnerCapturesHighVolumeOutputWithoutLoss() async throws {
+    let runner = ProcessCommandRunner(maxRetainedLines: 500)
+    let streamedCount = LockedBox<Int>(0)
+    let result = try await runner.run(
+        executableURL: URL(fileURLWithPath: "/bin/sh"),
+        arguments: ["-c", "seq 1 400; printf 'trailing-no-newline'"],
+        currentDirectoryURL: nil
+    ) { _ in
+        streamedCount.withLock { $0 += 1 }
+    }
+
+    #expect(result.exitCode == 0)
+    #expect(streamedCount.withLock { $0 } == 401)
+    let lines = result.output.split(separator: "\n")
+    #expect(lines.count == 401)
+    #expect(lines.first == "1")
+    #expect(lines.last == "trailing-no-newline")
+}
+
 private final class LockedBox<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value
