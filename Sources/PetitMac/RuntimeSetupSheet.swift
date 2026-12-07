@@ -32,14 +32,28 @@ struct RuntimeSetupSheet: View {
                 Divider().overlay(PetitStyle.border.opacity(0.35))
 
                 componentRow(
-                    title: "Wine 11 + DXMT",
+                    title: "Wine 11 Engine",
                     subtitle:
-                        "\(viewModel.pinnedEngineArtifact.name) · LGPL-2.1 · Metal D3D11 backend",
+                        "\(viewModel.pinnedEngineArtifact.name) · LGPL-2.1 · Direct Wine 11 runtime",
                     status: viewModel.runtimeInspection.isWineInstalled
                         ? (viewModel.needsEngineUpgrade ? .updateAvailable : .ready)
                         : .missing,
                     sizeText: ByteCountFormatter.string(
                         fromByteCount: viewModel.pinnedEngineArtifact.expectedByteCount,
+                        countStyle: .file
+                    )
+                )
+
+                Divider().overlay(PetitStyle.border.opacity(0.35))
+
+                componentRow(
+                    title: "DXMT & Runtime Libraries",
+                    subtitle:
+                        "\(viewModel.pinnedTemplateArtifact.name) · LGPL-2.1+ · Metal D3D11, GStreamer & libinotify",
+                    status: viewModel.runtimeInspection.isRuntimeLibrariesInstalled
+                        ? .ready : .missing,
+                    sizeText: ByteCountFormatter.string(
+                        fromByteCount: viewModel.pinnedTemplateArtifact.expectedByteCount,
                         countStyle: .file
                     )
                 )

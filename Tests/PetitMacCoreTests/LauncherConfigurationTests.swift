@@ -7,6 +7,7 @@ struct LauncherConfigurationTests {
     @Test("Pinned upstream artifacts use HTTPS and valid SHA-256 digests")
     func pinnedUpstreamArtifactsUseHTTPSAndValidSHA256() {
         for artifact in [
+            LauncherConfiguration.pinnedTemplate,
             LauncherConfiguration.pinnedEngine,
             LauncherConfiguration.pinnedSteamShim,
         ] {

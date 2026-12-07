@@ -62,6 +62,8 @@ struct GameLauncherAndRuntimeTests {
 
         let wineBin = tempDir.appendingPathComponent("wine")
         let wineserver = tempDir.appendingPathComponent("wineserver")
+        let frameworksDir = tempDir.appendingPathComponent("Frameworks", isDirectory: true)
+        let dxmtWineDir = tempDir.appendingPathComponent("dxmt/wine", isDirectory: true)
         let shimExe = tempDir.appendingPathComponent("steam64.exe")
         let prefixURL = tempDir.appendingPathComponent("prefix", isDirectory: true)
 
@@ -71,7 +73,10 @@ struct GameLauncherAndRuntimeTests {
             wineBundleURL: tempDir,
             wineBinaryURL: wineBin,
             wineserverURL: wineserver,
+            frameworksURL: frameworksDir,
+            dxmtWineURL: dxmtWineDir,
             wineVersion: "WS12WineSikarugir11.0_1",
+            dxmtVersion: "v0.80",
             isPrefixInitialized: true,
             steamShimURL: shimExe
         )
@@ -95,9 +100,47 @@ struct GameLauncherAndRuntimeTests {
         #expect(plan.arguments[0].hasSuffix("steam64.exe"))
         #expect(plan.arguments[1].hasSuffix("PetitPlanet.exe"))
         #expect(plan.environment["WINEMSYNC"] == "1")
+        #expect(plan.environment["SikarugirAppWine11"] == "1")
         #expect(plan.environment["MTL_HUD_ENABLED"] == "1")
         #expect(plan.environment["DXMT_CONFIG"] == "d3d11.preferredMaxFrameRate=60")
+        #expect(plan.environment["WINEDLLPATH_DXMT"] == dxmtWineDir.path)
+        #expect(plan.environment["WINEDLLPATH_PREPEND"] == dxmtWineDir.path)
+        #expect(
+            plan.environment["DYLD_FALLBACK_LIBRARY_PATH"]?.contains(frameworksDir.path) == true
+        )
+        #expect(
+            plan.environment["DYLD_FALLBACK_LIBRARY_PATH"]?.contains(
+                "GStreamer.framework/Libraries"
+            ) == true
+        )
+        #expect(
+            plan.environment["GST_PLUGIN_PATH"]
+                == frameworksDir.appendingPathComponent(
+                    "GStreamer.framework/Libraries/gstreamer-1.0"
+                ).path
+        )
         #expect(plan.hiddenRelativePaths == GameLauncher.petitPlanetHiddenVulkanFiles)
+
+        let runtimeWithoutLibraries = RuntimeInspection(
+            runtimeRoot: tempDir,
+            prefixURL: prefixURL,
+            wineBundleURL: tempDir,
+            wineBinaryURL: wineBin,
+            wineserverURL: wineserver,
+            frameworksURL: nil,
+            dxmtWineURL: nil,
+            wineVersion: "WS12WineSikarugir11.0_1",
+            isPrefixInitialized: true,
+            steamShimURL: shimExe
+        )
+        #expect(!runtimeWithoutLibraries.isReadyForDirectLaunch)
+        #expect(throws: GameLaunchError.runtimeNotReady) {
+            _ = try GameLauncher.buildLaunchPlan(
+                installDirectory: tempDir,
+                runtime: runtimeWithoutLibraries,
+                preferences: prefs
+            )
+        }
 
         let runtimeWithoutShim = RuntimeInspection(
             runtimeRoot: tempDir,
@@ -105,6 +148,8 @@ struct GameLauncherAndRuntimeTests {
             wineBundleURL: tempDir,
             wineBinaryURL: wineBin,
             wineserverURL: wineserver,
+            frameworksURL: frameworksDir,
+            dxmtWineURL: dxmtWineDir,
             wineVersion: "WS12WineSikarugir11.0_1",
             isPrefixInitialized: true,
             steamShimURL: nil
@@ -154,6 +199,8 @@ struct GameLauncherAndRuntimeTests {
             wineBundleURL: tempDir,
             wineBinaryURL: tempDir.appendingPathComponent("wine"),
             wineserverURL: tempDir.appendingPathComponent("wineserver"),
+            frameworksURL: tempDir.appendingPathComponent("Frameworks", isDirectory: true),
+            dxmtWineURL: tempDir.appendingPathComponent("dxmt/wine", isDirectory: true),
             wineVersion: "11.0_1",
             isPrefixInitialized: true,
             steamShimURL: tempDir.appendingPathComponent("steam64.exe")
@@ -173,6 +220,21 @@ struct GameLauncherAndRuntimeTests {
             "drive_c/windows/system32/HoYoKProtect.sys"
         )
         #expect(FileManager.default.fileExists(atPath: copiedSys.path))
+
+        await launcher.stop(
+            runtime: runtime,
+            installDirectory: tempDir,
+            onLog: { _, _ in }
+        )
+        let stopInvocation = runner.recordedInvocations.last
+        #expect(stopInvocation?.0.lastPathComponent == "wineserver")
+        #expect(stopInvocation?.1 == ["-k"])
+        #expect(stopInvocation?.2?["SikarugirAppWine11"] == "1")
+        #expect(
+            stopInvocation?.2?["DYLD_FALLBACK_LIBRARY_PATH"]?.contains(
+                tempDir.appendingPathComponent("Frameworks").path
+            ) == true
+        )
     }
 
     @Test("Persists GameInstallRecord and LauncherPreferences cleanly")
@@ -251,16 +313,43 @@ struct GameLauncherAndRuntimeTests {
                 destIndex + 1 < arguments.count
             {
                 let dest = URL(fileURLWithPath: arguments[destIndex + 1])
-                let binDir = dest.appendingPathComponent("wswine.bundle/bin", isDirectory: true)
-                try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
-                for name in ["wine", "wineserver"] {
-                    let bin = binDir.appendingPathComponent(name)
-                    try Data("#!/bin/sh\n".utf8).write(to: bin)
-                    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
+                if arguments.contains(where: { $0.contains("Contents/Frameworks") }) {
+                    let bundleName = "Template-\(LauncherConfiguration.pinnedTemplate.version).app"
+                    let frameworksDir = dest.appendingPathComponent(
+                        "\(bundleName)/Contents/Frameworks/GStreamer.framework/Libraries/gstreamer-1.0",
+                        isDirectory: true
+                    )
+                    try fm.createDirectory(at: frameworksDir, withIntermediateDirectories: true)
+                    let libinotify = dest.appendingPathComponent(
+                        "\(bundleName)/Contents/Frameworks/libinotify.0.dylib"
+                    )
+                    try Data("dylib".utf8).write(to: libinotify)
+
+                    let dxmtUnixDir = dest.appendingPathComponent(
+                        "\(bundleName)/Contents/SharedSupport/renderer/dxmt/wine/x86_64-unix",
+                        isDirectory: true
+                    )
+                    try fm.createDirectory(at: dxmtUnixDir, withIntermediateDirectories: true)
+                    try Data("winemetal".utf8).write(
+                        to: dxmtUnixDir.appendingPathComponent("winemetal.so")
+                    )
+                    try Data("v0.80\n".utf8).write(
+                        to: dest.appendingPathComponent(
+                            "\(bundleName)/Contents/SharedSupport/renderer/dxmt/version"
+                        )
+                    )
+                } else {
+                    let binDir = dest.appendingPathComponent("wswine.bundle/bin", isDirectory: true)
+                    try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
+                    for name in ["wine", "wineserver"] {
+                        let bin = binDir.appendingPathComponent(name)
+                        try Data("#!/bin/sh\n".utf8).write(to: bin)
+                        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
+                    }
+                    try Data("WS12WineSikarugir11.0_1\n".utf8).write(
+                        to: dest.appendingPathComponent("wswine.bundle/version")
+                    )
                 }
-                try Data("WS12WineSikarugir11.0_1\n".utf8).write(
-                    to: dest.appendingPathComponent("wswine.bundle/version")
-                )
             } else if executable.lastPathComponent == "ditto", arguments.count >= 3 {
                 let dest = URL(fileURLWithPath: arguments[2])
                 try fm.createDirectory(at: dest, withIntermediateDirectories: true)
@@ -294,6 +383,10 @@ struct GameLauncherAndRuntimeTests {
         )
 
         #expect(installed.isWineInstalled)
+        #expect(installed.areFrameworksInstalled)
+        #expect(installed.isDXMTInstalled)
+        #expect(installed.isRuntimeLibrariesInstalled)
+        #expect(installed.dxmtVersion == "v0.80")
         #expect(installed.isSteamShimInstalled)
         #expect(installed.isPrefixInitialized)
         #expect(installed.isReadyForDirectLaunch)
@@ -301,5 +394,33 @@ struct GameLauncherAndRuntimeTests {
         #expect(!installed.needsEngineUpgrade(pinnedVersion: "11.0_1"))
         #expect(installed.needsEngineUpgrade(pinnedVersion: "11.0_2"))
         #expect(WineRegistryManager.readRetinaMode(prefixURL: prefixURL) == true)
+
+        let winebootCall = runner.recordedInvocations.first {
+            $0.0.lastPathComponent == "wine" && $0.1 == ["wineboot", "-u"]
+        }
+        #expect(winebootCall?.2?["SikarugirAppWine11"] == "1")
+        #expect(
+            winebootCall?.2?["DYLD_FALLBACK_LIBRARY_PATH"]?.contains(
+                runtimeRoot.appendingPathComponent("Frameworks").path
+            ) == true
+        )
+        #expect(
+            winebootCall?.2?["WINEDLLPATH_DXMT"]
+                == runtimeRoot.appendingPathComponent("dxmt/wine").path
+        )
+        #expect(
+            winebootCall?.2?["WINEDLLPATH_PREPEND"]
+                == runtimeRoot.appendingPathComponent("dxmt/wine").path
+        )
+
+        let wineserverWaitCall = runner.recordedInvocations.first {
+            $0.0.lastPathComponent == "wineserver" && $0.1 == ["-w"]
+        }
+        #expect(wineserverWaitCall?.2?["SikarugirAppWine11"] == "1")
+        #expect(
+            wineserverWaitCall?.2?["DYLD_FALLBACK_LIBRARY_PATH"]?.contains(
+                runtimeRoot.appendingPathComponent("Frameworks").path
+            ) == true
+        )
     }
 }

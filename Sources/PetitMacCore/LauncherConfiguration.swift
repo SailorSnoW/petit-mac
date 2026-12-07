@@ -23,6 +23,17 @@ public struct UpstreamArtifact: Sendable, Equatable {
 }
 
 public enum LauncherConfiguration {
+    public static let pinnedTemplate = UpstreamArtifact(
+        name: "Template-1.0.29.tar.xz",
+        version: "1.0.29",
+        url: URL(
+            string:
+                "https://github.com/Sikarugir-App/Template/releases/download/v1.0/Template-1.0.29.tar.xz"
+        )!,
+        expectedByteCount: 95_811_820,
+        sha256: "3604e2b9cecca69d8251d4e6104bff509e754b39e3b9d0bfb6b8c96294f505f4"
+    )
+
     public static let pinnedEngine = UpstreamArtifact(
         name: "WS12WineSikarugir11.0_1.tar.xz",
         version: "11.0_1",

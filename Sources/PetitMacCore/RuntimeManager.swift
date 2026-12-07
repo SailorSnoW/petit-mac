@@ -6,7 +6,10 @@ public struct RuntimeInspection: Equatable, Sendable {
     public let wineBundleURL: URL
     public let wineBinaryURL: URL?
     public let wineserverURL: URL?
+    public let frameworksURL: URL?
+    public let dxmtWineURL: URL?
     public let wineVersion: String?
+    public let dxmtVersion: String?
     public let isPrefixInitialized: Bool
     public let steamShimURL: URL?
 
@@ -16,7 +19,10 @@ public struct RuntimeInspection: Equatable, Sendable {
         wineBundleURL: URL,
         wineBinaryURL: URL?,
         wineserverURL: URL?,
+        frameworksURL: URL? = nil,
+        dxmtWineURL: URL? = nil,
         wineVersion: String?,
+        dxmtVersion: String? = nil,
         isPrefixInitialized: Bool,
         steamShimURL: URL?
     ) {
@@ -25,7 +31,10 @@ public struct RuntimeInspection: Equatable, Sendable {
         self.wineBundleURL = wineBundleURL
         self.wineBinaryURL = wineBinaryURL
         self.wineserverURL = wineserverURL
+        self.frameworksURL = frameworksURL
+        self.dxmtWineURL = dxmtWineURL
         self.wineVersion = wineVersion
+        self.dxmtVersion = dxmtVersion
         self.isPrefixInitialized = isPrefixInitialized
         self.steamShimURL = steamShimURL
     }
@@ -34,16 +43,84 @@ public struct RuntimeInspection: Equatable, Sendable {
         wineBinaryURL != nil && wineserverURL != nil
     }
 
+    public var areFrameworksInstalled: Bool {
+        frameworksURL != nil
+    }
+
+    public var isDXMTInstalled: Bool {
+        dxmtWineURL != nil
+    }
+
+    public var isRuntimeLibrariesInstalled: Bool {
+        areFrameworksInstalled && isDXMTInstalled
+    }
+
     public var isSteamShimInstalled: Bool {
         steamShimURL != nil
     }
 
     public var isReadyForDirectLaunch: Bool {
-        isWineInstalled && isPrefixInitialized
+        isWineInstalled && isRuntimeLibrariesInstalled && isPrefixInitialized
     }
 
     public var shortWineLabel: String {
         WineVersionParser.shortLabel(for: wineVersion)
+    }
+
+    public var dyldFallbackLibraryPath: String {
+        var paths: [String] = [
+            wineBundleURL.appendingPathComponent("lib", isDirectory: true).path,
+            wineBundleURL.appendingPathComponent("lib64", isDirectory: true).path,
+        ]
+        if let frameworksURL {
+            paths.append(frameworksURL.path)
+            paths.append(
+                frameworksURL
+                    .appendingPathComponent("GStreamer.framework/Libraries", isDirectory: true)
+                    .path
+            )
+        }
+        paths.append(contentsOf: ["/usr/lib", "/usr/libexec", "/usr/lib/system"])
+        return paths.joined(separator: ":")
+    }
+
+    public func baseWineEnvironment(includeDXMT: Bool = true) -> [String: String] {
+        let wineBinDir = wineBundleURL.appendingPathComponent("bin", isDirectory: true).path
+        var env: [String: String] = [
+            "WINEPREFIX": prefixURL.path,
+            "WINEDEBUG": "-all",
+            "SikarugirAppWine11": "1",
+            "CX_ROOT": wineBundleURL.path,
+            "CX_FWD_COMPAT_GL_CTX": "1",
+            "DXMT_ALLOW_CROSS_PROCESS_SWAPCHAIN": "1",
+            "ROSETTA_ADVERTISE_AVX": "1",
+            "WINEBOOT_HIDE_DIALOG": "1",
+            "PATH": "\(wineBinDir):/usr/bin:/bin:/usr/sbin:/sbin",
+            "DYLD_FALLBACK_LIBRARY_PATH": dyldFallbackLibraryPath,
+        ]
+        if let wineserverURL {
+            env["WINESERVER"] = wineserverURL.path
+        }
+        if let frameworksURL {
+            let gstPlugins = frameworksURL.appendingPathComponent(
+                "GStreamer.framework/Libraries/gstreamer-1.0",
+                isDirectory: true
+            )
+            env["GST_PLUGIN_PATH"] = gstPlugins.path
+        }
+        if includeDXMT, let dxmtWineURL {
+            env["WINEDLLPATH_DXMT"] = dxmtWineURL.path
+            env["WINEDLLPATH_PREPEND"] = dxmtWineURL.path
+        }
+        return env
+    }
+
+    public func wineserverEnvironment() -> [String: String] {
+        [
+            "WINEPREFIX": prefixURL.path,
+            "SikarugirAppWine11": "1",
+            "DYLD_FALLBACK_LIBRARY_PATH": dyldFallbackLibraryPath,
+        ]
     }
 
     public func needsEngineUpgrade(pinnedVersion: String) -> Bool {
@@ -66,12 +143,15 @@ public struct RuntimeSetupProgress: Equatable, Sendable {
 
 public enum RuntimeManagerError: LocalizedError, Equatable {
     case wineBinaryMissing
+    case runtimeLibrariesMissing
     case steamShimMissing
 
     public var errorDescription: String? {
         switch self {
         case .wineBinaryMissing:
             "Wine executable could not be found inside the extracted runtime bundle."
+        case .runtimeLibrariesMissing:
+            "Required Wine runtime libraries (libinotify, GStreamer, or DXMT) could not be found inside the extracted template archive."
         case .steamShimMissing:
             "steam64.exe could not be found inside the extracted compatibility shim archive."
         }
@@ -80,6 +160,7 @@ public enum RuntimeManagerError: LocalizedError, Equatable {
 
 public struct RuntimeManager: Sendable {
     public let engineArtifact: UpstreamArtifact
+    public let templateArtifact: UpstreamArtifact
     public let steamShimArtifact: UpstreamArtifact
     public let runtimeRoot: URL
     public let prefixURL: URL
@@ -90,6 +171,7 @@ public struct RuntimeManager: Sendable {
 
     public init(
         engineArtifact: UpstreamArtifact = LauncherConfiguration.pinnedEngine,
+        templateArtifact: UpstreamArtifact = LauncherConfiguration.pinnedTemplate,
         steamShimArtifact: UpstreamArtifact = LauncherConfiguration.pinnedSteamShim,
         runtimeRoot: URL = LauncherConfiguration.runtimeDirectoryURL(),
         prefixURL: URL = LauncherConfiguration.winePrefixURL(),
@@ -98,6 +180,7 @@ public struct RuntimeManager: Sendable {
         runner: any CommandRunning = ProcessCommandRunner()
     ) {
         self.engineArtifact = engineArtifact
+        self.templateArtifact = templateArtifact
         self.steamShimArtifact = steamShimArtifact
         self.runtimeRoot = runtimeRoot
         self.prefixURL = prefixURL
@@ -111,9 +194,18 @@ public struct RuntimeManager: Sendable {
         let wineBundle = runtimeRoot.appendingPathComponent("wswine.bundle", isDirectory: true)
         let wineBin = findWineBinary(in: wineBundle)
         let wineserver = findWineserverBinary(in: wineBundle)
+        let frameworksDir = findFrameworksDirectory(in: runtimeRoot)
+        let dxmtWineDir = findDXMTWineDirectory(in: runtimeRoot)
 
         let versionURL = wineBundle.appendingPathComponent("version")
         let wineVersion = (try? String(contentsOf: versionURL, encoding: .utf8))?
+            .split(separator: "\n")
+            .first
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+
+        let dxmtVersionURL = runtimeRoot.appendingPathComponent("dxmt/version")
+        let dxmtVersion = (try? String(contentsOf: dxmtVersionURL, encoding: .utf8))?
             .split(separator: "\n")
             .first
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -131,7 +223,10 @@ public struct RuntimeManager: Sendable {
             wineBundleURL: wineBundle,
             wineBinaryURL: wineBin,
             wineserverURL: wineserver,
+            frameworksURL: frameworksDir,
+            dxmtWineURL: dxmtWineDir,
             wineVersion: wineVersion,
+            dxmtVersion: dxmtVersion,
             isPrefixInitialized: isPrefixInit,
             steamShimURL: steamShimURL
         )
@@ -154,7 +249,17 @@ public struct RuntimeManager: Sendable {
         {
             try await installWineEngine(
                 progressBase: 0.0,
-                progressSpan: 0.65,
+                progressSpan: 0.45,
+                onProgress: onProgress,
+                onLog: onLog
+            )
+            current = inspect()
+        }
+
+        if !current.isRuntimeLibrariesInstalled {
+            try await installRuntimeLibraries(
+                progressBase: 0.45,
+                progressSpan: 0.30,
                 onProgress: onProgress,
                 onLog: onLog
             )
@@ -163,8 +268,8 @@ public struct RuntimeManager: Sendable {
 
         if includeSteamShim && !current.isSteamShimInstalled {
             try await installSteamShim(
-                progressBase: 0.65,
-                progressSpan: 0.15,
+                progressBase: 0.75,
+                progressSpan: 0.10,
                 onProgress: onProgress,
                 onLog: onLog
             )
@@ -175,8 +280,8 @@ public struct RuntimeManager: Sendable {
             try await initializePrefix(
                 inspection: current,
                 enableRetinaMode: enableRetinaMode,
-                progressBase: 0.80,
-                progressSpan: 0.20,
+                progressBase: 0.85,
+                progressSpan: 0.15,
                 onProgress: onProgress,
                 onLog: onLog
             )
@@ -309,7 +414,111 @@ public struct RuntimeManager: Sendable {
         let destinationBundle = runtimeRoot.appendingPathComponent(
             "wswine.bundle", isDirectory: true)
         try Self.replaceDirectorySafely(at: destinationBundle, with: extractedBundle)
-        onLog(.info, "Installed Wine \(engineArtifact.version) + DXMT runtime.")
+        onLog(.info, "Installed Wine \(engineArtifact.version) runtime.")
+    }
+
+    private func installRuntimeLibraries(
+        progressBase: Double,
+        progressSpan: Double,
+        onProgress: @escaping @Sendable (RuntimeSetupProgress) -> Void,
+        onLog: @escaping @Sendable (LogEntry.Level, String) -> Void
+    ) async throws {
+        let archiveURL = cacheDirectory.appendingPathComponent(templateArtifact.name)
+        onLog(.info, "Downloading \(templateArtifact.name) (SHA-256 verified)…")
+        onProgress(
+            RuntimeSetupProgress(
+                fractionCompleted: progressBase,
+                title: "Downloading DXMT & Runtime Libraries",
+                detail: "Connecting to GitHub Releases…"
+            )
+        )
+
+        _ = try await downloader.download(artifact: templateArtifact, to: archiveURL) { progress in
+            onProgress(
+                RuntimeSetupProgress(
+                    fractionCompleted: progressBase + progress.fractionCompleted * progressSpan
+                        * 0.75,
+                    title: "Downloading DXMT & Runtime Libraries",
+                    detail: progress.formattedSummary
+                )
+            )
+        }
+
+        let fileManager = FileManager.default
+        let stagingDir = runtimeRoot.appendingPathComponent(
+            ".staging-libs-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fileManager.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: stagingDir) }
+
+        let bundleName: String
+        if templateArtifact.name.hasSuffix(".tar.xz") {
+            bundleName = String(templateArtifact.name.dropLast(".tar.xz".count)) + ".app"
+        } else {
+            bundleName = "Template-\(templateArtifact.version).app"
+        }
+
+        let frameworksArchivePath = "\(bundleName)/Contents/Frameworks"
+        let dxmtArchivePath = "\(bundleName)/Contents/SharedSupport/renderer/dxmt"
+
+        onProgress(
+            RuntimeSetupProgress(
+                fractionCompleted: progressBase + progressSpan * 0.85,
+                title: "Extracting DXMT & Runtime Libraries",
+                detail: "Unpacking libinotify, GStreamer, and DXMT…"
+            )
+        )
+        onLog(.command, "tar -xJf \(archiveURL.lastPathComponent) (Frameworks + DXMT)")
+
+        let result = try await runner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
+            arguments: [
+                "-xJf",
+                archiveURL.path,
+                "-C",
+                stagingDir.path,
+                frameworksArchivePath,
+                dxmtArchivePath,
+            ],
+            currentDirectoryURL: nil
+        ) { line in
+            onLog(.info, line)
+        }
+        guard result.exitCode == 0 else {
+            throw CommandError.nonZeroExit(
+                executable: "tar",
+                exitCode: result.exitCode,
+                tailOutput: result.tailOutput()
+            )
+        }
+
+        let extractedFrameworks = stagingDir.appendingPathComponent(
+            frameworksArchivePath,
+            isDirectory: true
+        )
+        let extractedDXMT = stagingDir.appendingPathComponent(
+            dxmtArchivePath,
+            isDirectory: true
+        )
+        guard
+            hasRequiredFrameworks(at: extractedFrameworks),
+            hasRequiredDXMT(at: extractedDXMT)
+        else {
+            throw RuntimeManagerError.runtimeLibrariesMissing
+        }
+
+        let destinationFrameworks = runtimeRoot.appendingPathComponent(
+            "Frameworks",
+            isDirectory: true
+        )
+        let destinationDXMT = runtimeRoot.appendingPathComponent(
+            "dxmt",
+            isDirectory: true
+        )
+        try Self.replaceDirectorySafely(at: destinationFrameworks, with: extractedFrameworks)
+        try Self.replaceDirectorySafely(at: destinationDXMT, with: extractedDXMT)
+        onLog(.info, "Installed DXMT and Wine runtime libraries (\(templateArtifact.version)).")
     }
 
     private func installSteamShim(
@@ -397,14 +606,9 @@ public struct RuntimeManager: Sendable {
         )
         onLog(.command, "wineboot -u (WINEPREFIX=\(prefixURL.lastPathComponent))")
 
-        var env: [String: String] = [
-            "WINEPREFIX": prefixURL.path,
-            "WINEDLLOVERRIDES": "mscoree,mshtml=",
-            "WINEDEBUG": "-all",
-        ]
-        if let wineserver = inspection.wineserverURL {
-            env["WINESERVER"] = wineserver.path
-        }
+        var env = inspection.baseWineEnvironment(includeDXMT: true)
+        env["WINEDLLOVERRIDES"] = "mscoree,mshtml="
+        env["WINEMSYNC"] = "1"
 
         let result = try await runner.run(
             executableURL: wineBinary,
@@ -428,7 +632,7 @@ public struct RuntimeManager: Sendable {
                 executableURL: wineserver,
                 arguments: ["-w"],
                 currentDirectoryURL: prefixURL,
-                environment: env,
+                environment: inspection.wineserverEnvironment(),
                 onOutputLine: nil
             )
         }
@@ -461,6 +665,28 @@ public struct RuntimeManager: Sendable {
     private func findWineserverBinary(in bundleURL: URL) -> URL? {
         let url = bundleURL.appendingPathComponent("bin/wineserver")
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
+    }
+
+    private func findFrameworksDirectory(in root: URL) -> URL? {
+        let url = root.appendingPathComponent("Frameworks", isDirectory: true)
+        return hasRequiredFrameworks(at: url) ? url : nil
+    }
+
+    private func hasRequiredFrameworks(at frameworksURL: URL) -> Bool {
+        let fileManager = FileManager.default
+        let libinotify = frameworksURL.appendingPathComponent("libinotify.0.dylib")
+        return fileManager.fileExists(atPath: libinotify.path)
+    }
+
+    private func findDXMTWineDirectory(in root: URL) -> URL? {
+        let dxmtRoot = root.appendingPathComponent("dxmt", isDirectory: true)
+        guard hasRequiredDXMT(at: dxmtRoot) else { return nil }
+        return dxmtRoot.appendingPathComponent("wine", isDirectory: true)
+    }
+
+    private func hasRequiredDXMT(at dxmtRoot: URL) -> Bool {
+        let winemetal = dxmtRoot.appendingPathComponent("wine/x86_64-unix/winemetal.so")
+        return FileManager.default.fileExists(atPath: winemetal.path)
     }
 
     private func findSteam64Executable(in directory: URL) -> URL? {

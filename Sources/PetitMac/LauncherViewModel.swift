@@ -304,6 +304,10 @@ final class LauncherViewModel {
         runtimeManager.engineArtifact
     }
 
+    var pinnedTemplateArtifact: UpstreamArtifact {
+        runtimeManager.templateArtifact
+    }
+
     var pinnedSteamShimArtifact: UpstreamArtifact {
         runtimeManager.steamShimArtifact
     }

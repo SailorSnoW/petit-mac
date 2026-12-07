@@ -65,19 +65,12 @@ public struct GameLauncher: Sendable {
         guard FileManager.default.fileExists(atPath: gameExecutable.path) else {
             throw GameLaunchError.gameNotInstalled(gameExecutable)
         }
-        guard let wineBinary = runtime.wineBinaryURL, runtime.isPrefixInitialized else {
+        guard let wineBinary = runtime.wineBinaryURL, runtime.isReadyForDirectLaunch else {
             throw GameLaunchError.runtimeNotReady
         }
 
-        var environment: [String: String] = [
-            "WINEPREFIX": runtime.prefixURL.path,
-            "WINEDEBUG": "-all",
-            "GST_PLUGIN_FEATURE_RANK": "atdec:MAX,avdec_h264:MAX",
-        ]
-
-        if let wineserver = runtime.wineserverURL {
-            environment["WINESERVER"] = wineserver.path
-        }
+        var environment = runtime.baseWineEnvironment(includeDXMT: true)
+        environment["GST_PLUGIN_FEATURE_RANK"] = "atdec:MAX,avdec_h264:MAX"
 
         if preferences.enableMSync {
             environment["WINEMSYNC"] = "1"
@@ -207,7 +200,7 @@ public struct GameLauncher: Sendable {
             executableURL: wineserver,
             arguments: ["-k"],
             currentDirectoryURL: runtime.prefixURL,
-            environment: ["WINEPREFIX": runtime.prefixURL.path]
+            environment: runtime.wineserverEnvironment()
         ) { line in
             onLog(.info, line)
         }
