@@ -82,6 +82,28 @@ func executableValidatorChecksMZMagicHeader() throws {
 }
 
 @Test
+func appVersionFormatsBundleMetadataAndDevFallback() {
+    let release = AppVersion(infoDictionary: [
+        "CFBundleShortVersionString": "0.1.0",
+        "CFBundleVersion": "42",
+    ])
+    #expect(release.displayLabel == "v0.1.0")
+    #expect(release.detailedLabel == "v0.1.0 (42)")
+
+    let prefixed = AppVersion(shortVersion: "v0.2.0-beta.1", buildNumber: nil)
+    #expect(prefixed.displayLabel == "v0.2.0-beta.1")
+    #expect(prefixed.detailedLabel == "v0.2.0-beta.1")
+
+    let unbundled = AppVersion(infoDictionary: nil)
+    #expect(unbundled.displayLabel == "dev")
+    #expect(unbundled.detailedLabel == "dev")
+
+    let empty = AppVersion(shortVersion: "  ", buildNumber: "1")
+    #expect(empty.displayLabel == "dev")
+    #expect(empty.detailedLabel == "dev")
+}
+
+@Test
 func logEntryFormatsTimestampAsHHMMSS() {
     let entry = LogEntry(level: .info, message: "Hello")
     #expect(entry.formattedTimestamp.count == 8)

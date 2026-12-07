@@ -340,10 +340,11 @@ struct MainWindowView: View {
 
     private var footerNotice: some View {
         Text(
-            "Unofficial community tool — not affiliated with HoYoverse / Cognosphere · GPL-3.0"
+            "Unofficial community tool — not affiliated with HoYoverse / Cognosphere · GPL-3.0 · \(viewModel.appVersionLabel)"
         )
         .font(.caption2)
         .foregroundStyle(PetitStyle.inkMuted)
         .multilineTextAlignment(.center)
+        .help("Petit Mac \(viewModel.appVersionDetail)")
     }
 }

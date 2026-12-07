@@ -142,6 +142,44 @@ public struct SystemStatus: Sendable, Equatable {
     }
 }
 
+public struct AppVersion: Sendable, Equatable {
+    public let shortVersion: String?
+    public let buildNumber: String?
+
+    public init(shortVersion: String?, buildNumber: String? = nil) {
+        let trimmedShort = shortVersion?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBuild = buildNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.shortVersion = trimmedShort?.isEmpty == false ? trimmedShort : nil
+        self.buildNumber = trimmedBuild?.isEmpty == false ? trimmedBuild : nil
+    }
+
+    public init(infoDictionary: [String: Any]?) {
+        self.init(
+            shortVersion: infoDictionary?["CFBundleShortVersionString"] as? String,
+            buildNumber: infoDictionary?["CFBundleVersion"] as? String
+        )
+    }
+
+    public static var current: AppVersion {
+        AppVersion(infoDictionary: Bundle.main.infoDictionary)
+    }
+
+    public var displayLabel: String {
+        guard let shortVersion else { return "dev" }
+        let normalized =
+            shortVersion.hasPrefix("v") || shortVersion.hasPrefix("V")
+            ? String(shortVersion.dropFirst())
+            : shortVersion
+        guard !normalized.isEmpty else { return "dev" }
+        return "v\(normalized)"
+    }
+
+    public var detailedLabel: String {
+        guard let buildNumber, displayLabel != "dev" else { return displayLabel }
+        return "\(displayLabel) (\(buildNumber))"
+    }
+}
+
 public enum WineVersionParser {
     public static func versionNumbers(in raw: String) -> [Int] {
         let stripped = raw.replacing(/^(?i)ws\d+/, with: "")

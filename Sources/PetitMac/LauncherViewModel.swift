@@ -87,15 +87,18 @@ final class LauncherViewModel {
 
     private let inspector: any WrapperInspecting
     private let orchestrator: SetupOrchestrator
+    private let appVersion: AppVersion
     private var activeTask: Task<Void, Never>?
     private var gameTask: Task<Void, Never>?
 
     init(
         inspector: any WrapperInspecting = WrapperInspector(),
-        orchestrator: SetupOrchestrator = SetupOrchestrator()
+        orchestrator: SetupOrchestrator = SetupOrchestrator(),
+        appVersion: AppVersion = .current
     ) {
         self.inspector = inspector
         self.orchestrator = orchestrator
+        self.appVersion = appVersion
         self.systemStatus = inspector.inspectSystem()
         self.wrapperInspection = inspector.inspectManagedWrapper()
         self.steps = SetupStepID.allCases.map { SetupStepState(id: $0) }
@@ -220,6 +223,14 @@ final class LauncherViewModel {
         let wine = shortWineVersionLabel
         let sync = enableMSync ? "MSync" : "ESync"
         return "\(wine) · DXMT · \(sync)"
+    }
+
+    var appVersionLabel: String {
+        appVersion.displayLabel
+    }
+
+    var appVersionDetail: String {
+        appVersion.detailedLabel
     }
 
     var shortWineVersionLabel: String {
