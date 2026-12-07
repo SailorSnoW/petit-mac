@@ -2,6 +2,16 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.2.0](https://github.com/SailorSnoW/petit-mac/compare/32afafa1db2fa942a57084e481613306a01f25f8..v0.2.0) - 2026-12-07
+#### Features
+- add native Sophon delivery, direct Wine launch, and glass HUD - ([6101e24](https://github.com/SailorSnoW/petit-mac/commit/6101e243387caa0b66e356fcc38993b1a20b3208)) - SailorSnoW
+#### Bug Fixes
+- (**setup**) reject Wine vcruntime stub and warn inside macOS VMs - ([32afafa](https://github.com/SailorSnoW/petit-mac/commit/32afafa1db2fa942a57084e481613306a01f25f8)) - SailorSnoW
+#### Refactoring
+- remove legacy wrapper code and fix Zstd, storage, and UI bugs - ([c020765](https://github.com/SailorSnoW/petit-mac/commit/c020765fa1eb131e1bf65678cedadd0062c8277c)) - SailorSnoW
+
+- - -
+
 ## [v0.1.0](https://github.com/SailorSnoW/petit-mac/compare/39bf75c852a962e7ab1016b176c5b18a6a87c774..v0.1.0) - 2026-12-07
 #### Features
 - (**core**) auto-download latest HoYoPlay and drop dynamic updater - ([d212b43](https://github.com/SailorSnoW/petit-mac/commit/d212b430c504b37bba756fc587467e6655140ee2)) - SailorSnoW
