@@ -6,6 +6,10 @@ Unofficial, open-source native macOS launcher to install and play **Petit Planet
 
 > **Disclaimer**: Unofficial community project — not affiliated with HoYoverse / Cognosphere. No game files, proprietary installers, or Apple binaries (`D3DMetal`) are hosted or redistributed here.
 
+## Preview
+
+![Petit Mac preview showing Guided Setup, Automated Install, and Ready to Play screens](./docs/preview.png)
+
 ## Requirements & Stack
 
 - **macOS 14.6+** on Apple Silicon (Rosetta 2 guided setup)
