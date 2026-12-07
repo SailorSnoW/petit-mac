@@ -2,6 +2,16 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.2.1](https://github.com/SailorSnoW/petit-mac/compare/f5e0f8c26ddf2018721669c86d9d190431315478..v0.2.1) - 2026-12-07
+#### Features
+- (**ui**) add looping WebM video backdrop and fix edge clipping - ([9a8b26f](https://github.com/SailorSnoW/petit-mac/commit/9a8b26fb3b80954bbe0de9c217675f1e2f1a5e79)) - SailorSnoW
+#### Bug Fixes
+- (**sophon**) verify manifest MD5 after Zstd decompression - ([f5e0f8c](https://github.com/SailorSnoW/petit-mac/commit/f5e0f8c26ddf2018721669c86d9d190431315478)) - SailorSnoW
+#### Documentation
+- update README with new launcher preview image - ([a0c9c16](https://github.com/SailorSnoW/petit-mac/commit/a0c9c1681afa6290e53c294fadacf93cf3502bd1)) - SailorSnoW
+
+- - -
+
 ## [v0.2.0](https://github.com/SailorSnoW/petit-mac/compare/32afafa1db2fa942a57084e481613306a01f25f8..v0.2.0) - 2026-12-07
 #### Features
 - add native Sophon delivery, direct Wine launch, and glass HUD - ([6101e24](https://github.com/SailorSnoW/petit-mac/commit/6101e243387caa0b66e356fcc38993b1a20b3208)) - SailorSnoW
