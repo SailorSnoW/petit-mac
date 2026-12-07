@@ -2,6 +2,13 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.2.2](https://github.com/SailorSnoW/petit-mac/compare/e25c551c17121ea2533232abc59f4466612326e0..v0.2.2) - 2026-12-07
+#### Bug Fixes
+- (**runtime**) install DXMT libraries and set Wine 11 runtime env - ([1a20e4a](https://github.com/SailorSnoW/petit-mac/commit/1a20e4a2fd21d72ec7eb405d7228acad310f0e15)) - SailorSnoW
+- (**sophon**) keep interrupted downloads paused and write exe last - ([e25c551](https://github.com/SailorSnoW/petit-mac/commit/e25c551c17121ea2533232abc59f4466612326e0)) - SailorSnoW
+
+- - -
+
 ## [v0.2.1](https://github.com/SailorSnoW/petit-mac/compare/f5e0f8c26ddf2018721669c86d9d190431315478..v0.2.1) - 2026-12-07
 #### Features
 - (**ui**) add looping WebM video backdrop and fix edge clipping - ([9a8b26f](https://github.com/SailorSnoW/petit-mac/commit/9a8b26fb3b80954bbe0de9c217675f1e2f1a5e79)) - SailorSnoW
