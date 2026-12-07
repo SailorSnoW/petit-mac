@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import PetitMacCore
 import SwiftUI
+import WebKit
 
 struct CachedLocalImage: View {
     let url: URL?
@@ -122,20 +123,30 @@ struct CachedLocalImage: View {
 
 struct FullBleedArtworkBackdrop: View {
     let backgroundURL: URL?
+    let videoURL: URL?
+    let isVideoPaused: Bool
     let accentGlow: Color
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             // Instant offline fallback & loading layer
             LauncherBackdrop(accentGlow: accentGlow)
 
-            // Live HoYoPlay Petit Planet artwork when available
+            // Live HoYoPlay Petit Planet static artwork (instant poster + Reduce Motion fallback)
             if let backgroundURL {
                 Color.clear
                     .overlay {
                         CachedLocalImage(url: backgroundURL, contentMode: .fill)
                     }
                     .clipped()
+                    .allowsHitTesting(false)
+            }
+
+            // Live HoYoPlay Petit Planet looping WebM video backdrop when motion is enabled
+            if let videoURL, !reduceMotion {
+                LoopingVideoBackdropView(videoURL: videoURL, isPaused: isVideoPaused)
                     .allowsHitTesting(false)
             }
 
@@ -178,5 +189,124 @@ struct FullBleedArtworkBackdrop: View {
             .allowsHitTesting(false)
         }
         .ignoresSafeArea()
+    }
+}
+
+private final class PassiveBackdropWebView: WKWebView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func scrollWheel(with event: NSEvent) {}
+}
+
+private struct LoopingVideoBackdropView: NSViewRepresentable {
+    let videoURL: URL
+    let isPaused: Bool
+
+    final class Coordinator {
+        var loadedVideoURL: URL?
+        var isPaused: Bool = false
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.websiteDataStore = .nonPersistent()
+
+        let webView = PassiveBackdropWebView(frame: .zero, configuration: config)
+        webView.setValue(false, forKey: "drawsBackground")
+        webView.allowsMagnification = false
+        webView.allowsBackForwardNavigationGestures = false
+        loadVideo(videoURL, into: webView, coordinator: context.coordinator)
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        if context.coordinator.loadedVideoURL != videoURL {
+            loadVideo(videoURL, into: webView, coordinator: context.coordinator)
+        }
+        if context.coordinator.isPaused != isPaused {
+            context.coordinator.isPaused = isPaused
+            webView.evaluateJavaScript("window.__setPaused && window.__setPaused(\(isPaused))")
+        }
+    }
+
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.stopLoading()
+        webView.loadHTMLString("", baseURL: nil)
+    }
+
+    private func loadVideo(_ videoURL: URL, into webView: WKWebView, coordinator: Coordinator) {
+        coordinator.loadedVideoURL = videoURL
+        coordinator.isPaused = isPaused
+
+        let directory = videoURL.deletingLastPathComponent()
+        let filename = videoURL.lastPathComponent
+        let encodedName =
+            filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? filename
+        let mimeType = videoURL.pathExtension.lowercased() == "mp4" ? "video/mp4" : "video/webm"
+
+        let html = """
+            <!doctype html>
+            <html>
+            <head>
+            <meta charset="utf-8">
+            <style>
+              html, body {
+                margin: 0;
+                padding: 0;
+                width: 100%;
+                height: 100%;
+                overflow: hidden;
+                background: transparent;
+              }
+              video {
+                width: 100%;
+                height: 100%;
+                object-fit: cover;
+                display: block;
+                opacity: 0;
+                transition: opacity 0.35s ease-out;
+              }
+              video.ready {
+                opacity: 1;
+              }
+            </style>
+            </head>
+            <body>
+              <video id="bg" autoplay loop muted playsinline preload="auto">
+                <source src="\(encodedName)" type="\(mimeType)">
+              </video>
+              <script>
+                const v = document.getElementById('bg');
+                let pausedByHost = \(isPaused ? "true" : "false");
+                const markReady = () => v.classList.add('ready');
+                if (v.readyState >= 2) markReady();
+                v.addEventListener('playing', markReady, { once: true });
+                v.addEventListener('loadeddata', () => {
+                  markReady();
+                  if (!pausedByHost) v.play().catch(() => {});
+                }, { once: true });
+                window.__setPaused = (paused) => {
+                  pausedByHost = paused;
+                  if (paused) { v.pause(); } else { v.play().catch(() => {}); }
+                };
+              </script>
+            </body>
+            </html>
+            """
+
+        let playerHTMLURL = directory.appendingPathComponent(".backdrop-player.html")
+        do {
+            try html.write(to: playerHTMLURL, atomically: true, encoding: .utf8)
+            webView.loadFileURL(playerHTMLURL, allowingReadAccessTo: directory)
+        } catch {
+            coordinator.loadedVideoURL = nil
+        }
     }
 }

@@ -7,44 +7,48 @@ struct MainWindowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack {
+        VStack(alignment: .leading, spacing: 0) {
+            brandHeader
+                .padding(.top, 48)
+                .padding(.leading, 28)
+
+            if let error = viewModel.errorBanner {
+                errorBanner(error)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 14)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            } else if viewModel.systemStatus.isVirtualMachine {
+                vmWarningBanner
+                    .padding(.horizontal, 28)
+                    .padding(.top, 14)
+            }
+
+            Spacer(minLength: 16)
+
+            bottomDock
+                .padding(.horizontal, 28)
+                .padding(.bottom, 22)
+        }
+        .frame(
+            minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity,
+            alignment: .topLeading
+        )
+        .overlay(alignment: .topTrailing) {
+            floatingHUDControls
+                .padding(.top, 12)
+                .padding(.trailing, 28)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .background {
             FullBleedArtworkBackdrop(
                 backgroundURL: viewModel.assets?.backgroundURL,
+                videoURL: viewModel.assets?.videoURL,
+                isVideoPaused: viewModel.isGameRunning,
                 accentGlow: backdropAccentGlow
             )
-
-            VStack(alignment: .leading, spacing: 0) {
-                brandHeader
-                    .padding(.top, 50)
-                    .padding(.leading, 28)
-
-                if let error = viewModel.errorBanner {
-                    errorBanner(error)
-                        .padding(.horizontal, 28)
-                        .padding(.top, 14)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                } else if viewModel.systemStatus.isVirtualMachine {
-                    vmWarningBanner
-                        .padding(.horizontal, 28)
-                        .padding(.top, 14)
-                }
-
-                Spacer(minLength: 16)
-
-                bottomDock
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 22)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .overlay(alignment: .topTrailing) {
-                floatingHUDControls
-                    .padding(.top, 12)
-                    .padding(.trailing, 28)
-            }
-            .ignoresSafeArea(.container, edges: .top)
         }
         .preferredColorScheme(.dark)
-        .frame(minWidth: 880, idealWidth: 1080, minHeight: 540, idealHeight: 640)
+        .frame(minWidth: 920, idealWidth: 1080, minHeight: 540, idealHeight: 640)
         .task {
             await viewModel.bootstrapOnAppear()
         }
@@ -281,10 +285,11 @@ struct MainWindowView: View {
     // MARK: - Bottom Left & Right Dock
 
     private var bottomDock: some View {
-        HStack(alignment: .bottom, spacing: 24) {
+        HStack(alignment: .bottom, spacing: 16) {
             bottomLeftColumn
-            Spacer(minLength: 16)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             bottomRightActionDock
+                .layoutPriority(1)
         }
     }
 
@@ -299,15 +304,10 @@ struct MainWindowView: View {
             eventsPanel
 
             if !resolvedSocialLinks.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(resolvedSocialLinks) { item in
-                        SocialPillButton(
-                            label: item.label,
-                            symbolName: item.symbolName
-                        ) {
-                            viewModel.openExternalURL(item.link)
-                        }
-                    }
+                ViewThatFits(in: .horizontal) {
+                    socialLinksRow(limit: 5)
+                    socialLinksRow(limit: 4)
+                    socialLinksRow(limit: 3)
                 }
             }
 
@@ -317,7 +317,20 @@ struct MainWindowView: View {
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(.white.opacity(0.55))
             .lineLimit(1)
-            .minimumScaleFactor(0.85)
+            .minimumScaleFactor(0.75)
+        }
+    }
+
+    private func socialLinksRow(limit: Int) -> some View {
+        HStack(spacing: 6) {
+            ForEach(resolvedSocialLinks.prefix(limit)) { item in
+                SocialPillButton(
+                    label: item.label,
+                    symbolName: item.symbolName
+                ) {
+                    viewModel.openExternalURL(item.link)
+                }
+            }
         }
     }
 
@@ -355,7 +368,7 @@ struct MainWindowView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .frame(width: 392, alignment: .leading)
+            .frame(maxWidth: 392, alignment: .leading)
             .adaptiveGlassCard(
                 cornerRadius: 16,
                 tint: .black.opacity(0.40),
@@ -388,12 +401,14 @@ struct MainWindowView: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
+                    .truncationMode(.tail)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
                     .adaptiveGlassCapsule(
                         tint: .black.opacity(0.44),
                         borderColor: .white.opacity(0.15)
                     )
+                    .frame(maxWidth: 340, alignment: .trailing)
                     .transition(.opacity)
             }
 
@@ -461,7 +476,7 @@ struct MainWindowView: View {
             return detail.isEmpty ? nil : detail
         }
         if viewModel.gameRecord.status == .paused {
-            return "Download paused — already verified files will be skipped on resume"
+            return "Download paused — verified files are kept on resume"
         }
         if viewModel.isGameInstalled && viewModel.needsRuntimeSetup {
             return "Install Wine 11 + DXMT runtime to launch Petit Planet"

@@ -58,6 +58,7 @@ struct HoYoPlayServiceTests {
                       {
                         "id": "bg1",
                         "background": { "url": "https://launcher-webstatic.hoyoverse.com/bg.webp", "link": "" },
+                        "video": { "url": "https://launcher-webstatic.hoyoverse.com/bg.webm" },
                         "theme": { "url": "https://launcher-webstatic.hoyoverse.com/theme.webp", "link": "" },
                         "icon": {
                           "url": "https://launcher-webstatic.hoyoverse.com/highlights.png",
@@ -160,6 +161,7 @@ struct HoYoPlayServiceTests {
             "getGameContent": (Data(contentJSON.utf8), 200),
             "getGameBranches": (Data(branchesJSON.utf8), 200),
             "bg.webp": (fakeImage, 200),
+            "bg.webm": (Data([0x1A, 0x45, 0xDF, 0xA3]), 200),
             "theme.webp": (fakeImage, 200),
             "logo.png": (fakeImage, 200),
             "highlights.png": (fakeImage, 200),
@@ -171,6 +173,8 @@ struct HoYoPlayServiceTests {
         #expect(refreshed != nil)
         #expect(refreshed?.snapshot.gameTitle == "Petit Planet")
         #expect(refreshed?.backgroundURL != nil)
+        #expect(refreshed?.videoURL?.pathExtension == "webm")
+        #expect(refreshed?.snapshot.hasVideoBackground == true)
         #expect(refreshed?.themeURL != nil)
         #expect(refreshed?.snapshot.posts.count == 1)
         #expect(refreshed?.snapshot.posts.first?.category == "Notice")
@@ -187,5 +191,50 @@ struct HoYoPlayServiceTests {
         let cached = await offlineService.loadCached()
         #expect(cached?.snapshot.branchInfo?.tag == "1.0.0")
         #expect(cached?.backgroundURL != nil)
+    }
+
+    @Test("Normalizes and deduplicates legacy cached social links on load")
+    func normalizesLegacyCachedSocialLinks() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "petitmac-hoyoplay-legacy-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let legacySnapshot = HoYoPlaySnapshot(
+            socialLinks: [
+                HoYoPlaySocialLink(
+                    id: "1", label: "HoYoLAB", symbolName: "globe",
+                    link: URL(string: "https://www.hoyolab.com/circles/10/")!),
+                HoYoPlaySocialLink(
+                    id: "2", label: "Community", symbolName: "link",
+                    link: URL(string: "https://www.instagram.com/petitplanetgame")!),
+                HoYoPlaySocialLink(
+                    id: "3", label: "Community", symbolName: "link",
+                    link: URL(string: "https://www.facebook.com/PetitPlanetGame")!),
+                HoYoPlaySocialLink(
+                    id: "4", label: "Discord", symbolName: "bubble.left.and.bubble.right",
+                    link: URL(string: "https://discord.com/invite/petitplanetofficial")!),
+                HoYoPlaySocialLink(
+                    id: "5", label: "X", symbolName: "at",
+                    link: URL(string: "https://x.com/PetitPlanetGame")!),
+                HoYoPlaySocialLink(
+                    id: "6", label: "YouTube", symbolName: "play.rectangle",
+                    link: URL(string: "https://www.youtube.com/@PetitPlanetGame")!),
+            ]
+        )
+        let data = try JSONEncoder().encode(legacySnapshot)
+        try data.write(to: tempDir.appendingPathComponent("snapshot.json"))
+
+        let service = HoYoPlayService(
+            cacheDirectory: tempDir,
+            fetcher: StubHTTPFetcher(responses: [:])
+        )
+        let loaded = await service.loadCached()
+        #expect(
+            loaded?.snapshot.socialLinks.map(\.label)
+                == ["HoYoLAB", "Instagram", "Facebook", "Discord", "X"]
+        )
     }
 }
