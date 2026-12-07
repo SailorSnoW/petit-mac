@@ -452,4 +452,141 @@ struct SophonTests {
         let repairedData = try Data(contentsOf: tempDir.appendingPathComponent("PetitPlanet.exe"))
         #expect(repairedData == fullFile)
     }
+
+    @Test("Never promotes interrupted installs to installed even when PetitPlanet.exe exists")
+    func interruptedInstallReconcilesToPaused() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "petitmac-reconcile-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        try Data([0x4D, 0x5A]).write(to: tempDir.appendingPathComponent("PetitPlanet.exe"))
+
+        let interrupted = GameInstallRecord(
+            installDirectoryPath: tempDir.path,
+            status: .installing
+        )
+        #expect(interrupted.hasExecutableOnDisk)
+        #expect(interrupted.reconciledWithDisk().status == .paused)
+
+        let complete = GameInstallRecord(
+            installDirectoryPath: tempDir.path,
+            installedVersion: "1.0.0",
+            status: .installed
+        )
+        #expect(complete.reconciledWithDisk().status == .installed)
+
+        try FileManager.default.removeItem(at: tempDir.appendingPathComponent("PetitPlanet.exe"))
+        #expect(complete.reconciledWithDisk().status == .notInstalled)
+    }
+
+    @Test("Writes PetitPlanet.exe last after all other single-chunk and multi-chunk files")
+    func installerDefersMainExecutableUntilEnd() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "petitmac-sophon-order-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let exePayload = Data("MZ_EXE".utf8)
+        let part1 = Data("ASSET_A_".utf8)
+        let part2 = Data("ASSET_B".utf8)
+        var assetFull = Data()
+        assetFull.append(part1)
+        assetFull.append(part2)
+
+        let exeChunk = TestProtobufBuilder.makeChunk(
+            id: "c_exe",
+            decodedMD5: SophonClient.md5Hex(of: exePayload),
+            offset: 0,
+            compressedSize: Int64(exePayload.count),
+            decodedSize: Int64(exePayload.count)
+        )
+        let assetChunk1 = TestProtobufBuilder.makeChunk(
+            id: "c_a1",
+            decodedMD5: SophonClient.md5Hex(of: part1),
+            offset: 0,
+            compressedSize: Int64(part1.count),
+            decodedSize: Int64(part1.count)
+        )
+        let assetChunk2 = TestProtobufBuilder.makeChunk(
+            id: "c_a2",
+            decodedMD5: SophonClient.md5Hex(of: part2),
+            offset: Int64(part1.count),
+            compressedSize: Int64(part2.count),
+            decodedSize: Int64(part2.count)
+        )
+
+        // Put single-chunk PetitPlanet.exe FIRST in the manifest to verify it is still written LAST.
+        var manifestBytes = Data()
+        manifestBytes.append(
+            TestProtobufBuilder.bytesField(
+                1,
+                TestProtobufBuilder.makeFileEntry(
+                    path: "PetitPlanet.exe",
+                    size: Int64(exePayload.count),
+                    md5: SophonClient.md5Hex(of: exePayload),
+                    chunks: [exeChunk]
+                )
+            )
+        )
+        manifestBytes.append(
+            TestProtobufBuilder.bytesField(
+                1,
+                TestProtobufBuilder.makeFileEntry(
+                    path: "PetitPlanet_Data/big.pak",
+                    size: Int64(assetFull.count),
+                    md5: SophonClient.md5Hex(of: assetFull),
+                    chunks: [assetChunk1, assetChunk2]
+                )
+            )
+        )
+
+        let totalBytes = Int64(exePayload.count + assetFull.count)
+        let descriptor = SophonManifestDescriptor(
+            categoryID: "10260",
+            matchingField: "game",
+            manifestID: "m_order",
+            manifestMD5: SophonClient.md5Hex(of: manifestBytes),
+            manifestCompressedSize: Int64(manifestBytes.count),
+            manifestUncompressedSize: Int64(manifestBytes.count),
+            manifestURLPrefix: "https://autopatchos.hygxbgd.com/manifests",
+            chunkURLPrefix: "https://autopatchos.hygxbgd.com/chunks",
+            isManifestCompressed: false,
+            isChunkCompressed: false,
+            compressedTotalBytes: totalBytes,
+            uncompressedTotalBytes: totalBytes,
+            fileCount: 2,
+            chunkCount: 3
+        )
+        let build = SophonBuild(buildID: "b_order", tag: "1.0.0", manifests: [descriptor])
+
+        // Fail the second asset chunk to simulate an interrupted download.
+        let failingHTTP = StubSophonHTTP(responses: [
+            "https://autopatchos.hygxbgd.com/manifests/m_order": (manifestBytes, 200),
+            "https://autopatchos.hygxbgd.com/chunks/c_exe": (exePayload, 200),
+            "https://autopatchos.hygxbgd.com/chunks/c_a1": (part1, 200),
+        ])
+        let failingInstaller = SophonInstaller(
+            client: SophonClient(fetcher: failingHTTP),
+            maxConcurrentChunks: 2
+        )
+
+        await #expect(throws: Error.self) {
+            _ = try await failingInstaller.installOrRepair(
+                build: build,
+                voices: [],
+                to: tempDir,
+                onProgress: { _ in },
+                onLog: { _, _ in }
+            )
+        }
+        #expect(
+            !FileManager.default.fileExists(
+                atPath: tempDir.appendingPathComponent("PetitPlanet.exe").path
+            )
+        )
+    }
 }

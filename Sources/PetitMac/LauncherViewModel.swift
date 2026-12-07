@@ -124,8 +124,12 @@ final class LauncherViewModel {
 
         self.systemStatus = inspector.inspectSystem()
         self.runtimeInspection = runtimeManager.inspect()
-        let reconciled = Self.reconcileRecordWithDisk(stateStore.loadRecord())
+        let loadedRecord = stateStore.loadRecord()
+        let reconciled = loadedRecord.reconciledWithDisk()
         self.gameRecord = reconciled
+        if reconciled != loadedRecord {
+            try? stateStore.saveRecord(reconciled)
+        }
         self.preferences = stateStore.loadPreferences()
         self.draftInstallDirectory = reconciled.installDirectoryURL
         self.draftSelectedVoices = Set(
@@ -333,7 +337,7 @@ final class LauncherViewModel {
         systemStatus = inspector.inspectSystem()
         runtimeInspection = runtimeManager.inspect()
         if !isBusy {
-            let reconciled = Self.reconcileRecordWithDisk(gameRecord)
+            let reconciled = gameRecord.reconciledWithDisk()
             if reconciled != gameRecord {
                 gameRecord = reconciled
                 persistRecord()
@@ -541,9 +545,7 @@ final class LauncherViewModel {
 
         gameRecord.installDirectoryPath = destination.path
         gameRecord.selectedVoices = voices
-        if !isUpdate {
-            gameRecord.status = .installing
-        }
+        gameRecord.status = .installing
         persistRecord()
 
         let installer = sophonInstaller
@@ -1033,15 +1035,5 @@ final class LauncherViewModel {
         if logs.count > 500 {
             logs.removeFirst(logs.count - 500)
         }
-    }
-
-    private static func reconcileRecordWithDisk(_ record: GameInstallRecord) -> GameInstallRecord {
-        var reconciled = record
-        if reconciled.status == .installing {
-            reconciled.status = reconciled.hasExecutableOnDisk ? .installed : .paused
-        } else if reconciled.status == .installed && !reconciled.hasExecutableOnDisk {
-            reconciled.status = .notInstalled
-        }
-        return reconciled
     }
 }

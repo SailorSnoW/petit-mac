@@ -469,6 +469,18 @@ public struct GameInstallRecord: Codable, Equatable, Sendable {
         FileManager.default.fileExists(atPath: executableURL.path)
     }
 
+    public func reconciledWithDisk() -> GameInstallRecord {
+        var reconciled = self
+        if reconciled.status == .installing {
+            // An interrupted installation is never complete, even if PetitPlanet.exe
+            // was already written before the remaining game assets finished.
+            reconciled.status = .paused
+        } else if reconciled.status == .installed && !reconciled.hasExecutableOnDisk {
+            reconciled.status = .notInstalled
+        }
+        return reconciled
+    }
+
     public var formattedPlayTime: String? {
         let totalMinutes = Int(totalPlaySeconds / 60)
         guard totalMinutes > 0 else { return nil }

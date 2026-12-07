@@ -224,10 +224,16 @@ public actor SophonInstaller {
             onProgress: onProgress
         )
 
-        let singleChunkItems = missingOrCorrupt.filter {
+        let deferredExecutableItems = missingOrCorrupt.filter {
+            Self.isMainExecutable($0.file.relativePath)
+        }
+        let standardItems = missingOrCorrupt.filter {
+            !Self.isMainExecutable($0.file.relativePath)
+        }
+        let singleChunkItems = standardItems.filter {
             $0.file.size == 0 || $0.file.chunks.count <= 1
         }
-        let multiChunkItems = missingOrCorrupt.filter {
+        let multiChunkItems = standardItems.filter {
             $0.file.size > 0 && $0.file.chunks.count > 1
         }
 
@@ -278,6 +284,29 @@ public actor SophonInstaller {
                 tracker: &tracker
             )
             tracker.recordCompletedMultiChunkFile(currentFile: item.file.relativePath)
+        }
+
+        // Write PetitPlanet.exe last so an incomplete download never looks launchable on disk.
+        for item in deferredExecutableItems {
+            try Task.checkCancellation()
+            let destination = installDirectory.appendingPathComponent(item.file.relativePath)
+            if item.file.size == 0 || item.file.chunks.count <= 1 {
+                let written = try await Self.downloadSingleChunkOrEmptyFile(
+                    client: client,
+                    descriptor: item.descriptor,
+                    file: item.file,
+                    to: destination
+                )
+                tracker.recordCompletedFile(bytes: written, currentFile: item.file.relativePath)
+            } else {
+                try await downloadAndAssembleMultiChunkFile(
+                    descriptor: item.descriptor,
+                    file: item.file,
+                    to: destination,
+                    tracker: &tracker
+                )
+                tracker.recordCompletedMultiChunkFile(currentFile: item.file.relativePath)
+            }
         }
 
         onLog(
@@ -472,6 +501,10 @@ public actor SophonInstaller {
             }
         }
         throw lastError ?? SophonError.checksumMismatch(file: chunk.id)
+    }
+
+    private static func isMainExecutable(_ relativePath: String) -> Bool {
+        relativePath.lowercased() == "petitplanet.exe"
     }
 
     private func isFileValid(at url: URL, expectedSize: Int64, expectedMD5: String) -> Bool {
