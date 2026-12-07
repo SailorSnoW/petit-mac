@@ -90,13 +90,25 @@ public struct SophonManifestDescriptor: Codable, Equatable, Sendable {
     }
 
     public var manifestDownloadURL: URL? {
+        guard Self.isSafeAssetIdentifier(manifestID) else { return nil }
         let base = manifestURLPrefix.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return URL(string: "\(base)/\(manifestID)")
     }
 
     public func chunkDownloadURL(for chunkID: String) -> URL? {
+        guard Self.isSafeAssetIdentifier(chunkID) else { return nil }
         let base = chunkURLPrefix.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return URL(string: "\(base)/\(chunkID)")
+    }
+
+    private static func isSafeAssetIdentifier(_ identifier: String) -> Bool {
+        guard !identifier.isEmpty, identifier != ".", identifier != ".." else {
+            return false
+        }
+        return !identifier.contains { char in
+            char == "/" || char == "\\" || char == "?" || char == "#" || char == "@"
+                || char.isWhitespace || char == "\0"
+        }
     }
 }
 

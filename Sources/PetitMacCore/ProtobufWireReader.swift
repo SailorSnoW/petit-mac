@@ -95,7 +95,7 @@ public struct ProtobufWireReader: Sendable {
             let length = try readVarint()
             guard length <= UInt64(Int.max) else { throw ProtobufError.truncated }
             let slice = try readSlice(count: Int(length))
-            return ProtobufField(number: fieldNumber, value: .lengthDelimited(Data(slice)))
+            return ProtobufField(number: fieldNumber, value: .lengthDelimited(slice))
         case 5:
             let slice = try readSlice(count: 4)
             var value: UInt32 = 0
@@ -114,6 +114,9 @@ public struct ProtobufWireReader: Sendable {
         while offset < bytes.endIndex {
             let byte = bytes[offset]
             offset = bytes.index(after: offset)
+            if shift == 63 && (byte & 0x7F) > 1 {
+                throw ProtobufError.invalidVarint
+            }
             result |= UInt64(byte & 0x7F) << shift
             if (byte & 0x80) == 0 {
                 return result

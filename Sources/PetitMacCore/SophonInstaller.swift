@@ -143,37 +143,76 @@ public actor SophonInstaller {
             "Manifest decoded: \(totalFiles) files (\(ByteCountFormatter.string(fromByteCount: totalUncompressedBytes, countStyle: .file)))."
         )
 
-        // Phase 1: Verify already-present files (enables instant resume, update, and repair).
+        // Phase 1: Verify already-present files concurrently (enables fast resume, update, and repair).
         var missingOrCorrupt: [FileWorkItem] = []
         var verifiedFiles = 0
         var alreadyValidBytes: Int64 = 0
 
-        for (index, item) in workItems.enumerated() {
-            try Task.checkCancellation()
-            let destination = installDirectory.appendingPathComponent(item.file.relativePath)
+        if !workItems.isEmpty {
+            var validity = Array(repeating: false, count: totalFiles)
+            var checkedCount = 0
+            var lastVerifyReportAt = Date.distantPast
+            let verifyConcurrency = min(maxConcurrentChunks, totalFiles)
 
-            if isFileValid(
-                at: destination,
-                expectedSize: item.file.size,
-                expectedMD5: item.file.md5
-            ) {
-                verifiedFiles += 1
-                alreadyValidBytes += item.file.size
-            } else {
-                missingOrCorrupt.append(item)
+            try await withThrowingTaskGroup(of: (Int, Bool).self) { group in
+                var nextIndex = 0
+
+                func enqueueNext() {
+                    guard nextIndex < totalFiles else { return }
+                    let idx = nextIndex
+                    nextIndex += 1
+                    let item = workItems[idx]
+                    let destination = installDirectory.appendingPathComponent(
+                        item.file.relativePath
+                    )
+                    group.addTask {
+                        let isValid = try Self.isFileValid(
+                            at: destination,
+                            expectedSize: item.file.size,
+                            expectedMD5: item.file.md5
+                        )
+                        return (idx, isValid)
+                    }
+                }
+
+                for _ in 0..<verifyConcurrency {
+                    enqueueNext()
+                }
+
+                while let (idx, isValid) = try await group.next() {
+                    try Task.checkCancellation()
+                    validity[idx] = isValid
+                    checkedCount += 1
+                    if isValid {
+                        verifiedFiles += 1
+                        alreadyValidBytes += workItems[idx].file.size
+                    }
+
+                    let now = Date()
+                    if checkedCount == totalFiles
+                        || checkedCount == 1
+                        || now.timeIntervalSince(lastVerifyReportAt) >= 0.1
+                    {
+                        lastVerifyReportAt = now
+                        onProgress(
+                            SophonProgress(
+                                phase: .verifying,
+                                completedBytes: alreadyValidBytes,
+                                totalBytes: totalUncompressedBytes,
+                                completedFiles: checkedCount,
+                                totalFiles: totalFiles,
+                                currentFile: workItems[idx].file.relativePath
+                            )
+                        )
+                    }
+
+                    enqueueNext()
+                }
             }
 
-            if index % 40 == 0 || index == totalFiles - 1 {
-                onProgress(
-                    SophonProgress(
-                        phase: .verifying,
-                        completedBytes: alreadyValidBytes,
-                        totalBytes: totalUncompressedBytes,
-                        completedFiles: index + 1,
-                        totalFiles: totalFiles,
-                        currentFile: item.file.relativePath
-                    )
-                )
+            missingOrCorrupt.reserveCapacity(totalFiles - verifiedFiles)
+            for (idx, item) in workItems.enumerated() where !validity[idx] {
+                missingOrCorrupt.append(item)
             }
         }
 
@@ -338,12 +377,20 @@ public actor SophonInstaller {
     ) async throws -> Int64 {
         try Task.checkCancellation()
 
-        if file.size == 0 || file.chunks.isEmpty {
+        if file.size == 0 {
+            if !file.md5.isEmpty {
+                let emptyMD5 = SophonClient.md5Hex(of: Data())
+                guard emptyMD5 == file.md5.lowercased() else {
+                    throw SophonError.checksumMismatch(file: file.relativePath)
+                }
+            }
             try Data().write(to: destination, options: .atomic)
             return 0
         }
 
-        let chunk = file.chunks[0]
+        guard let chunk = file.chunks.first else {
+            throw SophonError.checksumMismatch(file: file.relativePath)
+        }
         let decodedData = try await fetchChunkWithRetry(
             client: client,
             descriptor: descriptor,
@@ -493,6 +540,8 @@ public actor SophonInstaller {
                 return try await client.fetchChunkData(descriptor: descriptor, chunk: chunk)
             } catch is CancellationError {
                 throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
             } catch {
                 lastError = error
                 if attempt < 2 {
@@ -507,7 +556,10 @@ public actor SophonInstaller {
         relativePath.lowercased() == "petitplanet.exe"
     }
 
-    private func isFileValid(at url: URL, expectedSize: Int64, expectedMD5: String) -> Bool {
+    private static func isFileValid(at url: URL, expectedSize: Int64, expectedMD5: String) throws
+        -> Bool
+    {
+        try Task.checkCancellation()
         let fileManager = FileManager.default
         guard fileManager.fileExists(atPath: url.path) else { return false }
         guard
@@ -517,9 +569,13 @@ public actor SophonInstaller {
         else {
             return false
         }
-        guard let actualMD5 = try? SophonClient.md5Hex(ofFileAt: url) else {
+        do {
+            let actualMD5 = try SophonClient.md5HexCancellable(ofFileAt: url)
+            return actualMD5 == expectedMD5.lowercased()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
             return false
         }
-        return actualMD5 == expectedMD5.lowercased()
     }
 }

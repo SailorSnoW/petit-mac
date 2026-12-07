@@ -594,4 +594,158 @@ struct SophonTests {
             )
         )
     }
+
+    @Test("Clamps Sophon decompression output limits and rejects unsafe asset identifiers")
+    func outputLimitClampingAndIdentifierValidation() throws {
+        let clamped = SophonClient.boundedOutputLimit(
+            declared: Int64.max,
+            slack: 1_048_576,
+            minimum: 16 * 1024 * 1024,
+            maximum: 256 * 1024 * 1024
+        )
+        #expect(clamped == 256 * 1024 * 1024)
+
+        let negativeClamped = SophonClient.boundedOutputLimit(
+            declared: -50,
+            slack: 65_536,
+            minimum: 16 * 1024 * 1024,
+            maximum: 256 * 1024 * 1024
+        )
+        #expect(negativeClamped == 16 * 1024 * 1024)
+
+        let descriptor = SophonManifestDescriptor(
+            categoryID: "1",
+            matchingField: "game",
+            manifestID: "../evil",
+            manifestMD5: "",
+            manifestCompressedSize: 0,
+            manifestUncompressedSize: 0,
+            manifestURLPrefix: "https://autopatchos.hygxbgd.com/manifests",
+            chunkURLPrefix: "https://autopatchos.hygxbgd.com/chunks",
+            isManifestCompressed: false,
+            isChunkCompressed: false,
+            compressedTotalBytes: 0,
+            uncompressedTotalBytes: 0,
+            fileCount: 0,
+            chunkCount: 0
+        )
+        #expect(descriptor.manifestDownloadURL == nil)
+        #expect(descriptor.chunkDownloadURL(for: "chunk?foo=bar") == nil)
+        #expect(descriptor.chunkDownloadURL(for: "a/b") == nil)
+        #expect(descriptor.chunkDownloadURL(for: "valid_chunk_1") != nil)
+
+        // Reject 10-byte varint with overflow bits in the 10th byte (> 0x01).
+        var invalidVarint = Data([0x08])  // field 1, wire type 0 (varint)
+        invalidVarint.append(contentsOf: Array(repeating: UInt8(0x80), count: 9))
+        invalidVarint.append(0x02)
+        var reader = ProtobufWireReader(invalidVarint)
+        #expect(throws: ProtobufError.invalidVarint) {
+            _ = try reader.nextField()
+        }
+    }
+
+    @Test("Rejects non-empty manifest file with zero chunks and translates URLError.cancelled")
+    func rejectsMissingChunksAndTranslatesURLErrorCancelled() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "petitmac-sophon-edge-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let badEntry = TestProtobufBuilder.makeFileEntry(
+            path: "PetitPlanet_Data/broken.bin",
+            size: 16,
+            md5: SophonClient.md5Hex(of: Data("0123456789abcdef".utf8)),
+            chunks: []
+        )
+        let manifestBytes = TestProtobufBuilder.bytesField(1, badEntry)
+        let descriptor = SophonManifestDescriptor(
+            categoryID: "1",
+            matchingField: "game",
+            manifestID: "m_bad",
+            manifestMD5: SophonClient.md5Hex(of: manifestBytes),
+            manifestCompressedSize: Int64(manifestBytes.count),
+            manifestUncompressedSize: Int64(manifestBytes.count),
+            manifestURLPrefix: "https://autopatchos.hygxbgd.com/manifests",
+            chunkURLPrefix: "https://autopatchos.hygxbgd.com/chunks",
+            isManifestCompressed: false,
+            isChunkCompressed: false,
+            compressedTotalBytes: 16,
+            uncompressedTotalBytes: 16,
+            fileCount: 1,
+            chunkCount: 0
+        )
+        let build = SophonBuild(buildID: "b_bad", tag: "1.0.0", manifests: [descriptor])
+        let http = StubSophonHTTP(responses: [
+            "https://autopatchos.hygxbgd.com/manifests/m_bad": (manifestBytes, 200)
+        ])
+        let installer = SophonInstaller(client: SophonClient(fetcher: http), maxConcurrentChunks: 2)
+
+        await #expect(throws: SophonError.checksumMismatch(file: "PetitPlanet_Data/broken.bin")) {
+            _ = try await installer.installOrRepair(
+                build: build,
+                voices: [],
+                to: tempDir,
+                onProgress: { _ in },
+                onLog: { _, _ in }
+            )
+        }
+
+        struct CancellingChunkHTTP: HTTPDataFetching {
+            let manifestBytes: Data
+            func data(from url: URL) async throws -> (Data, Int) {
+                if url.absoluteString.contains("/manifests/") {
+                    return (manifestBytes, 200)
+                }
+                throw URLError(.cancelled)
+            }
+        }
+
+        let payload = Data("chunk-body".utf8)
+        let chunk = TestProtobufBuilder.makeChunk(
+            id: "c_cancel",
+            decodedMD5: SophonClient.md5Hex(of: payload),
+            offset: 0,
+            compressedSize: Int64(payload.count),
+            decodedSize: Int64(payload.count)
+        )
+        let cancelEntry = TestProtobufBuilder.makeFileEntry(
+            path: "PetitPlanet.exe",
+            size: Int64(payload.count),
+            md5: SophonClient.md5Hex(of: payload),
+            chunks: [chunk]
+        )
+        let cancelManifest = TestProtobufBuilder.bytesField(1, cancelEntry)
+        let cancelDescriptor = SophonManifestDescriptor(
+            categoryID: "1",
+            matchingField: "game",
+            manifestID: "m_cancel",
+            manifestMD5: SophonClient.md5Hex(of: cancelManifest),
+            manifestCompressedSize: Int64(cancelManifest.count),
+            manifestUncompressedSize: Int64(cancelManifest.count),
+            manifestURLPrefix: "https://autopatchos.hygxbgd.com/manifests",
+            chunkURLPrefix: "https://autopatchos.hygxbgd.com/chunks",
+            isManifestCompressed: false,
+            isChunkCompressed: false,
+            compressedTotalBytes: Int64(payload.count),
+            uncompressedTotalBytes: Int64(payload.count),
+            fileCount: 1,
+            chunkCount: 1
+        )
+        let cancelInstaller = SophonInstaller(
+            client: SophonClient(fetcher: CancellingChunkHTTP(manifestBytes: cancelManifest)),
+            maxConcurrentChunks: 2
+        )
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelInstaller.installOrRepair(
+                build: SophonBuild(
+                    buildID: "b_cancel", tag: "1.0.0", manifests: [cancelDescriptor]),
+                voices: [],
+                to: tempDir,
+                onProgress: { _ in },
+                onLog: { _, _ in }
+            )
+        }
+    }
 }

@@ -283,7 +283,7 @@ mod tests {
     #[test]
     fn detects_corrupted_content_checksum() {
         let payload = b"Checksum verified payload";
-        let mut frame = compress_to_vec(&payload[..], CompressionLevel::Fastest);
+        let frame = compress_to_vec(&payload[..], CompressionLevel::Fastest);
         // ruzstd's encoder writes a 4-byte xxHash64 checksum by default when Content_Checksum_Flag is set;
         // construct an explicit frame with Content_Checksum_Flag (0x04) and a wrong checksum.
         let mut bad_checksum_frame = vec![
@@ -296,7 +296,6 @@ mod tests {
         ];
         // Ensure compress_to_vec roundtrips cleanly first.
         assert_eq!(decompress(&frame, 4096).unwrap(), payload);
-        frame.clear();
 
         let err = decompress(&bad_checksum_frame, 4096).unwrap_err();
         assert!(matches!(err, ZstdDecodeError::DecompressionFailed(_)));

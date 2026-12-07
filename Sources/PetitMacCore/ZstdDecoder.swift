@@ -31,19 +31,34 @@ public enum ZstdDecoder {
             let baseAddress = rawBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self)
             return petit_zstd_decompress(baseAddress, rawBuffer.count, maxOutputBytes)
         }
-        defer { petit_zstd_result_free(result) }
 
         switch result.status {
         case PETIT_ZSTD_STATUS_OK:
             guard let dataPtr = result.data_ptr, result.data_len > 0 else {
+                petit_zstd_result_free(result)
                 return Data()
             }
-            return Data(bytes: dataPtr, count: result.data_len)
+            return Data(
+                bytesNoCopy: dataPtr,
+                count: result.data_len,
+                deallocator: .custom { ptr, count in
+                    petit_zstd_result_free(
+                        PetitZstdResult(
+                            status: PETIT_ZSTD_STATUS_OK,
+                            data_ptr: ptr.assumingMemoryBound(to: UInt8.self),
+                            data_len: count
+                        )
+                    )
+                }
+            )
         case PETIT_ZSTD_STATUS_OUTPUT_LIMIT_EXCEEDED:
+            petit_zstd_result_free(result)
             throw ZstdError.outputLimitExceeded(maxOutputBytes)
         case PETIT_ZSTD_STATUS_TRUNCATED_FRAME:
+            petit_zstd_result_free(result)
             throw ZstdError.truncatedFrame
         default:
+            defer { petit_zstd_result_free(result) }
             let message = Self.decodeErrorMessage(ptr: result.data_ptr, length: result.data_len)
             throw ZstdError.decompressionFailed(message)
         }

@@ -7,6 +7,9 @@ public struct SophonClient: Sendable {
     )!
     public static let platformAppID = "ddxf6vlr1reo"
 
+    private static let maxManifestBytes = 256 * 1024 * 1024
+    private static let maxChunkBytes = 256 * 1024 * 1024
+
     private static let allowedCDNDomains = [
         "hoyoverse.com",
         "hygxbgd.com",
@@ -52,8 +55,12 @@ public struct SophonClient: Sendable {
 
         let protobufData: Data
         if descriptor.isManifestCompressed {
-            let maxBytes = max(
-                Int(descriptor.manifestUncompressedSize) + 1_048_576, 32 * 1024 * 1024)
+            let maxBytes = Self.boundedOutputLimit(
+                declared: descriptor.manifestUncompressedSize,
+                slack: 1_048_576,
+                minimum: 32 * 1024 * 1024,
+                maximum: Self.maxManifestBytes
+            )
             protobufData = try ZstdDecoder.decompress(rawData, maxOutputBytes: maxBytes)
         } else {
             protobufData = rawData
@@ -92,7 +99,12 @@ public struct SophonClient: Sendable {
 
         let decoded: Data
         if descriptor.isChunkCompressed {
-            let maxBytes = max(Int(chunk.decodedSize) + 65_536, 16 * 1024 * 1024)
+            let maxBytes = Self.boundedOutputLimit(
+                declared: chunk.decodedSize,
+                slack: 65_536,
+                minimum: 16 * 1024 * 1024,
+                maximum: Self.maxChunkBytes
+            )
             decoded = try ZstdDecoder.decompress(rawData, maxOutputBytes: maxBytes)
         } else {
             decoded = rawData
@@ -104,6 +116,18 @@ public struct SophonClient: Sendable {
         }
 
         return decoded
+    }
+
+    internal static func boundedOutputLimit(
+        declared: Int64,
+        slack: Int,
+        minimum: Int,
+        maximum: Int
+    ) -> Int {
+        let clampedDeclared = min(max(declared, 0), Int64(maximum))
+        let withSlack = Int(clampedDeclared).addingReportingOverflow(slack)
+        let candidate = withSlack.overflow ? maximum : withSlack.partialValue
+        return min(max(candidate, minimum), maximum)
     }
 
     public static func isAllowedCDNURL(_ url: URL) -> Bool {
@@ -123,10 +147,21 @@ public struct SophonClient: Sendable {
     }
 
     public static func md5Hex(ofFileAt fileURL: URL) throws -> String {
+        try md5Hex(ofFileAt: fileURL, checkCancellation: false)
+    }
+
+    internal static func md5HexCancellable(ofFileAt fileURL: URL) throws -> String {
+        try md5Hex(ofFileAt: fileURL, checkCancellation: true)
+    }
+
+    private static func md5Hex(ofFileAt fileURL: URL, checkCancellation: Bool) throws -> String {
         let handle = try FileHandle(forReadingFrom: fileURL)
         defer { try? handle.close() }
         var hasher = Insecure.MD5()
         while true {
+            if checkCancellation {
+                try Task.checkCancellation()
+            }
             let chunk = try handle.read(upToCount: 1_048_576)
             guard let chunk, !chunk.isEmpty else { break }
             hasher.update(data: chunk)
