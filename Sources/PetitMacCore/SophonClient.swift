@@ -50,13 +50,6 @@ public struct SophonClient: Sendable {
             throw DownloadError.invalidHTTPResponse(statusCode: status)
         }
 
-        let actualMD5 = Self.md5Hex(of: rawData)
-        if !descriptor.manifestMD5.isEmpty,
-            actualMD5 != descriptor.manifestMD5.lowercased()
-        {
-            throw SophonError.checksumMismatch(file: descriptor.manifestID)
-        }
-
         let protobufData: Data
         if descriptor.isManifestCompressed {
             let maxBytes = max(
@@ -64,6 +57,13 @@ public struct SophonClient: Sendable {
             protobufData = try ZstdDecoder.decompress(rawData, maxOutputBytes: maxBytes)
         } else {
             protobufData = rawData
+        }
+
+        if !descriptor.manifestMD5.isEmpty {
+            let actualMD5 = Self.md5Hex(of: protobufData)
+            guard actualMD5 == descriptor.manifestMD5.lowercased() else {
+                throw SophonError.checksumMismatch(file: descriptor.manifestID)
+            }
         }
 
         return try SophonManifest.decode(protobuf: protobufData)

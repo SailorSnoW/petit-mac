@@ -260,6 +260,63 @@ struct SophonTests {
         #expect(estimate.diskBytes == 2700)
     }
 
+    @Test("Verifies compressed Sophon manifest MD5 against decompressed protobuf payload")
+    func compressedManifestVerifiesDecompressedMD5() async throws {
+        let chunk = TestProtobufBuilder.makeChunk(
+            id: "c1",
+            decodedMD5: SophonClient.md5Hex(of: Data("ok".utf8)),
+            offset: 0,
+            compressedSize: 2,
+            decodedSize: 2
+        )
+        let fileEntry = TestProtobufBuilder.makeFileEntry(
+            path: "PetitPlanet.exe",
+            size: 2,
+            md5: SophonClient.md5Hex(of: Data("ok".utf8)),
+            chunks: [chunk]
+        )
+        let uncompressedManifest = TestProtobufBuilder.bytesField(1, fileEntry)
+        let uncompressedMD5 = SophonClient.md5Hex(of: uncompressedManifest)
+
+        // Wrap uncompressedManifest in a valid Zstandard frame (single raw block).
+        let blockHeader = UInt32((uncompressedManifest.count << 3) | 1)
+        var zstdManifest = Data([
+            0x28, 0xB5, 0x2F, 0xFD,
+            0x20,
+            UInt8(uncompressedManifest.count),
+            UInt8(blockHeader & 0xFF),
+            UInt8((blockHeader >> 8) & 0xFF),
+            UInt8((blockHeader >> 16) & 0xFF),
+        ])
+        zstdManifest.append(uncompressedManifest)
+        #expect(SophonClient.md5Hex(of: zstdManifest) != uncompressedMD5)
+
+        let descriptor = SophonManifestDescriptor(
+            categoryID: "10260",
+            matchingField: "game",
+            manifestID: "m_zstd",
+            manifestMD5: uncompressedMD5,
+            manifestCompressedSize: Int64(zstdManifest.count),
+            manifestUncompressedSize: Int64(uncompressedManifest.count),
+            manifestURLPrefix: "https://autopatchos.hygxbgd.com/manifests",
+            chunkURLPrefix: "https://autopatchos.hygxbgd.com/chunks",
+            isManifestCompressed: true,
+            isChunkCompressed: false,
+            compressedTotalBytes: 2,
+            uncompressedTotalBytes: 2,
+            fileCount: 1,
+            chunkCount: 1
+        )
+
+        let http = StubSophonHTTP(responses: [
+            "https://autopatchos.hygxbgd.com/manifests/m_zstd": (zstdManifest, 200)
+        ])
+        let client = SophonClient(fetcher: http)
+        let decoded = try await client.fetchManifest(descriptor: descriptor)
+        #expect(decoded.files.count == 1)
+        #expect(decoded.files[0].relativePath == "PetitPlanet.exe")
+    }
+
     @Test("Installs, skips intact files on resume, and repairs corrupted files")
     func installerEndToEnd() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
