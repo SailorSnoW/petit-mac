@@ -2,6 +2,18 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.2.3](https://github.com/SailorSnoW/petit-mac/compare/4bfe9ea6d72d005e0350499736aa33840f71d92e..v0.2.3) - 2026-12-07
+#### Bug Fixes
+- (**core**) serialize pipe I/O and prune stale HoYoPlay media cache - ([0c1200c](https://github.com/SailorSnoW/petit-mac/commit/0c1200cdcccc92be6e9897a2b412155fcd653df3)) - SailorSnoW
+- (**runtime**) track template/shim upgrades and optimize registry edits - ([2736f24](https://github.com/SailorSnoW/petit-mac/commit/2736f247bbe6b9c54cc2bba68afa118ca3b9d6a8)) - SailorSnoW
+- (**ui**) improve lifecycle state, space checks, and background video - ([afcd7fd](https://github.com/SailorSnoW/petit-mac/commit/afcd7fdeed1774060409b84702a42a9821a12415)) - SailorSnoW
+#### Performance
+- (**sophon**) zero-copy Zstd/Protobuf decoding and parallel MD5 verify - ([67adb4e](https://github.com/SailorSnoW/petit-mac/commit/67adb4e8ca255ca8d6fda04c63322d7112210e3e)) - SailorSnoW
+#### Refactoring
+- (**sophon**) migrate Zstd decompression from C to pure Rust - ([4bfe9ea](https://github.com/SailorSnoW/petit-mac/commit/4bfe9ea6d72d005e0350499736aa33840f71d92e)) - SailorSnoW
+
+- - -
+
 ## [v0.2.2](https://github.com/SailorSnoW/petit-mac/compare/e25c551c17121ea2533232abc59f4466612326e0..v0.2.2) - 2026-12-07
 #### Bug Fixes
 - (**runtime**) install DXMT libraries and set Wine 11 runtime env - ([1a20e4a](https://github.com/SailorSnoW/petit-mac/commit/1a20e4a2fd21d72ec7eb405d7228acad310f0e15)) - SailorSnoW
