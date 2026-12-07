@@ -109,6 +109,12 @@ public struct SetupOrchestrator: Sendable {
                 .info,
                 "System verified: macOS \(system.macOSVersion) (\(archLabel))"
             )
+            if system.isVirtualMachine {
+                callbacks.onLog(
+                    .warning,
+                    "Virtual machine detected: macOS VMs lack full Metal/DXMT GPU support, so HoYoPlay and Petit Planet may fail to launch."
+                )
+            }
         }
 
         let currentInspection = inspector.inspectWrapper(at: wrapperURL)

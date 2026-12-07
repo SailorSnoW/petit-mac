@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public protocol WrapperInspecting: Sendable {
@@ -56,7 +57,8 @@ public struct WrapperInspector: WrapperInspecting {
             isAppleSilicon: isAppleSilicon,
             macOSVersion: versionText,
             isMacOSSupported: isSupported,
-            isRosettaInstalled: !isAppleSilicon || rosettaRuntimeExists
+            isRosettaInstalled: !isAppleSilicon || rosettaRuntimeExists,
+            isVirtualMachine: Self.isRunningInVirtualMachine()
         )
     }
 
@@ -81,7 +83,7 @@ public struct WrapperInspector: WrapperInspecting {
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         let hasPrefix = fileManager.fileExists(atPath: paths.systemRegistryURL.path)
-        let hasVCRuntime = fileManager.fileExists(atPath: paths.vcRuntimeDLLURL.path)
+        let hasVCRuntime = Self.hasNativeVCRuntime(at: paths.vcRuntimeDLLURL)
         let settings = try? WrapperPlistManager.readSettings(wrapperURL: wrapperURL)
         let detectedLauncherPath = detectHoYoPlayLauncherPath(
             paths: paths,
@@ -202,4 +204,32 @@ public struct WrapperInspector: WrapperInspecting {
 
         return nil
     }
+
+    /// Distinguishes Microsoft's native `vcruntime140.dll` from Wine's builtin stub DLL,
+    /// which Wine creates in every fresh prefix with a `"Wine builtin DLL"` DOS stub marker.
+    private static func hasNativeVCRuntime(at dllURL: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: dllURL) else {
+            return false
+        }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 4096), !header.isEmpty else {
+            return false
+        }
+        if header.range(of: wineBuiltinMarker) != nil
+            || header.range(of: winePlaceholderMarker) != nil
+        {
+            return false
+        }
+        return true
+    }
+
+    private static func isRunningInVirtualMachine() -> Bool {
+        var vmmPresent: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        let status = sysctlbyname("kern.hv_vmm_present", &vmmPresent, &size, nil, 0)
+        return status == 0 && vmmPresent == 1
+    }
+
+    private static let wineBuiltinMarker = Data("Wine builtin DLL".utf8)
+    private static let winePlaceholderMarker = Data("Wine placeholder DLL".utf8)
 }

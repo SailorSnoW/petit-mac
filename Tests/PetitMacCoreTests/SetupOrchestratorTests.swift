@@ -41,6 +41,7 @@ func orchestratorPreparesFullWrapperAndBindsHoYoPlay() async throws {
     #expect(inspection.hasVCRuntime)
     #expect(inspection.hasHoYoPlay)
     #expect(inspection.settings?.programPath == "/Program Files/HoYoPlay/launcher.exe")
+    #expect(runner.invocations.contains { $0.arguments == ["WSS-winetricks", "vcrun2022"] })
     #expect(
         FileManager.default.isExecutableFile(
             atPath: WrapperPaths(wrapperURL: wrapperURL).winetricksURL.path))
@@ -323,14 +324,21 @@ private func simulateToolExecution(
     if executable.lastPathComponent == "Sikarugir", let verb = arguments.first {
         switch verb {
         case "WSS-wineprefixcreate":
-            try fm.createDirectory(at: paths.driveCURL, withIntermediateDirectories: true)
+            try fm.createDirectory(
+                at: paths.vcRuntimeDLLURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
             try Data("reg".utf8).write(to: paths.systemRegistryURL)
+            // Mirror Wine 11's fresh prefix builtin stub so orchestrator tests cover vcrun2022.
+            var builtinStub = Data([0x4D, 0x5A])
+            builtinStub.append(Data("Wine builtin DLL".utf8))
+            try builtinStub.write(to: paths.vcRuntimeDLLURL)
         case "WSS-winetricks":
             try fm.createDirectory(
                 at: paths.vcRuntimeDLLURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            try Data("dll".utf8).write(to: paths.vcRuntimeDLLURL)
+            try Data("MZ-native-vcruntime140".utf8).write(to: paths.vcRuntimeDLLURL)
         case "WSS-installer":
             if shouldInstallHoYoPlay {
                 let launcherURL = paths.driveCFileURL(
@@ -350,15 +358,57 @@ private func simulateToolExecution(
     return CommandResult(exitCode: 0, output: "")
 }
 
+@Test
+func orchestratorLogsWarningWhenRunningInVirtualMachine() async throws {
+    let tempRoot = try makeTempDirectory(prefix: "petitmac-orch-vm")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let wrapperURL = tempRoot.appendingPathComponent("PetitPlanet.app", isDirectory: true)
+    let cacheDir = tempRoot.appendingPathComponent("Cache", isDirectory: true)
+
+    let downloader = MockDownloader(
+        artifactError: DownloadError.invalidHTTPResponse(statusCode: 500)
+    )
+    let runner = MockCommandRunner { _, _ in CommandResult(exitCode: 0, output: "") }
+    let orchestrator = SetupOrchestrator(
+        configuration: .defaultConfiguration,
+        downloader: downloader,
+        runner: runner,
+        inspector: MockSystemInspector(
+            base: WrapperInspector(homeDirectory: tempRoot),
+            isVirtualMachine: true
+        ),
+        cacheDirectory: cacheDir
+    )
+
+    let logs = ThreadSafeList<(LogEntry.Level, String)>()
+    let callbacks = SetupCallbacks(
+        onStepUpdate: { _, _ in },
+        onLog: { level, message in logs.append((level, message)) }
+    )
+
+    await #expect(throws: DownloadError.self) {
+        _ = try await orchestrator.prepareWrapper(at: wrapperURL, callbacks: callbacks)
+    }
+
+    #expect(
+        logs.snapshot().contains { level, message in
+            level == .warning && message.lowercased().contains("virtual machine")
+        }
+    )
+}
+
 private struct MockSystemInspector: WrapperInspecting {
     let base: WrapperInspector
+    var isVirtualMachine: Bool = false
 
     func inspectSystem() -> SystemStatus {
         SystemStatus(
             isAppleSilicon: true,
             macOSVersion: "15.2.0",
             isMacOSSupported: true,
-            isRosettaInstalled: true
+            isRosettaInstalled: true,
+            isVirtualMachine: isVirtualMachine
         )
     }
 

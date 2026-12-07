@@ -8,6 +8,10 @@ struct SetupProgressView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
+                if viewModel.systemStatus.isVirtualMachine {
+                    virtualMachineWarningCallout
+                }
+
                 if viewModel.isWaitingForHoYoPlayWindow {
                     hoyoPlayWindowCallout
                 }
@@ -23,6 +27,36 @@ struct SetupProgressView: View {
         .clipped()
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.automatic)
+    }
+
+    private var virtualMachineWarningCallout: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "desktopcomputer.trianglebadge.exclamationmark")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(PetitStyle.starAmber)
+                .frame(width: 30, height: 30)
+                .background(PetitStyle.starAmber.opacity(0.16), in: Circle())
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Running inside a macOS VM")
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .foregroundStyle(PetitStyle.inkPrimary)
+                Text(
+                    "Paravirtualized GPUs lack full Metal/DXMT support — HoYoPlay or Petit Planet may fail to open."
+                )
+                .font(.caption)
+                .foregroundStyle(PetitStyle.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(13)
+        .adaptiveGlassCard(
+            cornerRadius: 16,
+            tint: PetitStyle.starAmber.opacity(0.14),
+            borderColor: PetitStyle.starAmber.opacity(0.45)
+        )
     }
 
     private var hoyoPlayWindowCallout: some View {

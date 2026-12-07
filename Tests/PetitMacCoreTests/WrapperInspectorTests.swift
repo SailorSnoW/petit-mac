@@ -85,3 +85,39 @@ func wrapperInspectorDetectsCustomHoYoPlayInstallLocation() throws {
     #expect(inspection.detectedLauncherPath == "/HoYoPlayCustom/launcher.exe")
     #expect(inspection.isReadyToLaunch)
 }
+
+@Test
+func wrapperInspectorRejectsWineBuiltinVCRuntimeStub() throws {
+    let tempHome = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "petitmac-vcrun-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    let fileManager = FileManager.default
+    try fileManager.createDirectory(at: tempHome, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempHome) }
+
+    let wrapperURL = LauncherConfiguration.managedWrapperURL(homeDirectory: tempHome)
+    let paths = WrapperPaths(wrapperURL: wrapperURL)
+    for dir in [paths.wineURL, paths.vcRuntimeDLLURL.deletingLastPathComponent()] {
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    try Data("11.0_1".utf8).write(to: paths.wineVersionURL)
+    try Data("reg".utf8).write(to: paths.systemRegistryURL)
+
+    // Wine 11 creates a builtin stub vcruntime140.dll in every fresh prefix.
+    var builtinStub = Data([0x4D, 0x5A])
+    builtinStub.append(Data(repeating: 0, count: 62))
+    builtinStub.append(Data("Wine builtin DLL\0".utf8))
+    try builtinStub.write(to: paths.vcRuntimeDLLURL)
+
+    let inspector = WrapperInspector(homeDirectory: tempHome)
+    #expect(!inspector.inspectManagedWrapper().hasVCRuntime)
+
+    // Native Microsoft vcruntime140.dll does not carry Wine's builtin marker.
+    var nativeDLL = Data([0x4D, 0x5A])
+    nativeDLL.append(Data("This program cannot be run in DOS mode.".utf8))
+    try nativeDLL.write(to: paths.vcRuntimeDLLURL)
+
+    #expect(inspector.inspectManagedWrapper().hasVCRuntime)
+}

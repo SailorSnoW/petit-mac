@@ -124,17 +124,20 @@ public struct SystemStatus: Sendable, Equatable {
     public let macOSVersion: String
     public let isMacOSSupported: Bool
     public let isRosettaInstalled: Bool
+    public let isVirtualMachine: Bool
 
     public init(
         isAppleSilicon: Bool,
         macOSVersion: String,
         isMacOSSupported: Bool,
-        isRosettaInstalled: Bool
+        isRosettaInstalled: Bool,
+        isVirtualMachine: Bool = false
     ) {
         self.isAppleSilicon = isAppleSilicon
         self.macOSVersion = macOSVersion
         self.isMacOSSupported = isMacOSSupported
         self.isRosettaInstalled = isRosettaInstalled
+        self.isVirtualMachine = isVirtualMachine
     }
 
     public var isReady: Bool {
