@@ -6,11 +6,13 @@ Unofficial, open-source native macOS launcher to download, verify, update, and p
 
 > **Disclaimer**: Unofficial community project — not affiliated with HoYoverse / Cognosphere or Apple Inc. No game files, proprietary installers, HoYoverse artwork, or Apple binaries (`D3DMetal`) are hosted or redistributed here. All artwork, announcements, and game files are fetched directly at runtime from HoYoverse's official public servers.
 
+![Petit Mac Launcher](./docs/preview.png)
+
 ## Features
 
 - **Native Sophon Game Delivery**: Installs, updates, verifies, and repairs **Petit Planet** directly from HoYoverse's official Sophon CDN with selectable voice packs (English, Japanese, Chinese, Korean), pause/resume, and MD5 integrity checks.
 - **Direct Launch with Wine 11 + DXMT**: Manages a self-contained **Wine 11 + DXMT** (`MSync`) runtime and isolated Windows 11 prefix (SHA-256 verified downloads), launching `PetitPlanet.exe` directly with one click and tracking play time.
-- **Live Petit Planet Launcher HUD**: Full-bleed widescreen artwork, Version Highlights, live announcements/events, and social links fetched at runtime from the official HoYoPlay public API (cached locally with an offline celestial starfield fallback).
+- **Live Petit Planet Launcher HUD**: Full-bleed widescreen animated video & artwork, Version Highlights, live announcements/events, and social links fetched at runtime from the official HoYoPlay public API (cached locally with an offline celestial starfield fallback).
 - **Per-Game Controls & Storage Tools**: Frame rate limit (`Off / 30 / 60 / 90 / 120`), Metal Performance HUD, Retina Mode (HiDPI), MSync/ESync toggle, adopt existing installation, disk usage breakdown, cache cleanup, and live diagnostics logs.
 
 ## Requirements & Stack
