@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.2.4](https://github.com/SailorSnoW/petit-mac/compare/26713498ab95963b86fa27a0585f94a37b02f26b..v0.2.4) - 2026-12-07
+#### Features
+- (**updater**) add native Sparkle 2 auto-updater and signed appcast - ([5fecc53](https://github.com/SailorSnoW/petit-mac/commit/5fecc53c5c6ab2c9750919d1a09746a1af4c0ff8)) - SailorSnoW
+
+- - -
+
 ## [v0.2.3](https://github.com/SailorSnoW/petit-mac/compare/4bfe9ea6d72d005e0350499736aa33840f71d92e..v0.2.3) - 2026-12-07
 #### Bug Fixes
 - (**core**) serialize pipe I/O and prune stale HoYoPlay media cache - ([0c1200c](https://github.com/SailorSnoW/petit-mac/commit/0c1200cdcccc92be6e9897a2b412155fcd653df3)) - SailorSnoW
