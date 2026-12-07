@@ -51,39 +51,54 @@ public enum WineRegistryManager {
         }
 
         let original = try String(contentsOf: registryURL, encoding: .utf8)
-        var updated = original
+        let lineEnding = Self.detectLineEnding(in: original)
+        var lines = original.components(separatedBy: "\n").map { line in
+            line.hasSuffix("\r") ? String(line.dropLast()) : line
+        }
 
         let retinaValue = enableRetinaMode ? #""Y""# : #""N""#
         let logPixelsValue = enableRetinaMode ? retinaLogPixels : standardLogPixels
 
-        updated = setValue(
-            in: updated,
+        setValue(
+            in: &lines,
             section: macDriverSection,
             key: "RetinaMode",
             rawValue: retinaValue
         )
-        updated = setValue(
-            in: updated,
+        setValue(
+            in: &lines,
             section: desktopSection,
             key: "LogPixels",
             rawValue: logPixelsValue
         )
-        updated = setValue(
-            in: updated,
+        setValue(
+            in: &lines,
             section: wineFontsSection,
             key: "LogPixels",
             rawValue: logPixelsValue
         )
-        updated = setValue(
-            in: updated,
+        setValue(
+            in: &lines,
             section: wineSection,
             key: "Version",
             rawValue: "\"\(windowsVersion)\""
         )
 
+        let updated = lines.joined(separator: lineEnding)
         if updated != original {
             try updated.write(to: registryURL, atomically: true, encoding: .utf8)
         }
+    }
+
+    private static func detectLineEnding(in content: String) -> String {
+        let utf8 = content.utf8
+        if let firstLF = utf8.firstIndex(of: 0x0A),
+            firstLF > utf8.startIndex,
+            utf8[utf8.index(before: firstLF)] == 0x0D
+        {
+            return "\r\n"
+        }
+        return "\n"
     }
 
     private static func readValue(
@@ -92,7 +107,7 @@ public enum WineRegistryManager {
         key: String
     ) -> String? {
         let lines = content.components(separatedBy: "\n")
-        let keyPrefix = "\"\(key)\"=".lowercased()
+        let keyPrefix = "\"\(key)\"="
         var inTargetSection = false
 
         for line in lines {
@@ -102,23 +117,20 @@ public enum WineRegistryManager {
                 continue
             }
             guard inTargetSection else { continue }
-            if trimmed.lowercased().hasPrefix(keyPrefix) {
-                let valueStart = trimmed.index(trimmed.startIndex, offsetBy: keyPrefix.count)
-                return String(trimmed[valueStart...])
+            if let range = trimmed.range(of: keyPrefix, options: [.anchored, .caseInsensitive]) {
+                return String(trimmed[range.upperBound...])
             }
         }
         return nil
     }
 
     private static func setValue(
-        in content: String,
+        in lines: inout [String],
         section: String,
         key: String,
         rawValue: String
-    ) -> String {
-        let lineEnding = content.contains("\r\n") ? "\r\n" : "\n"
-        var lines = content.components(separatedBy: lineEnding)
-        let keyPrefix = "\"\(key)\"=".lowercased()
+    ) {
+        let keyPrefix = "\"\(key)\"="
         let formattedEntry = "\"\(key)\"=\(rawValue)"
 
         var sectionStartIndex: Int?
@@ -141,9 +153,9 @@ public enum WineRegistryManager {
             let end = sectionEndIndex ?? lines.count
             for index in (start + 1)..<end {
                 let trimmed = lines[index].trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.lowercased().hasPrefix(keyPrefix) {
+                if trimmed.range(of: keyPrefix, options: [.anchored, .caseInsensitive]) != nil {
                     lines[index] = formattedEntry
-                    return lines.joined(separator: lineEnding)
+                    return
                 }
             }
 
@@ -155,7 +167,7 @@ public enum WineRegistryManager {
                 insertIndex -= 1
             }
             lines.insert(formattedEntry, at: insertIndex)
-            return lines.joined(separator: lineEnding)
+            return
         }
 
         // Section not present yet: append cleanly at the end of the registry file.
@@ -168,7 +180,6 @@ public enum WineRegistryManager {
         lines.append("[\(section)]")
         lines.append(formattedEntry)
         lines.append("")
-        return lines.joined(separator: lineEnding)
     }
 
     private static func parseSectionHeader(_ trimmedLine: String) -> String? {

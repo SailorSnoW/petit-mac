@@ -10,8 +10,10 @@ public struct RuntimeInspection: Equatable, Sendable {
     public let dxmtWineURL: URL?
     public let wineVersion: String?
     public let dxmtVersion: String?
+    public let templateVersion: String?
     public let isPrefixInitialized: Bool
     public let steamShimURL: URL?
+    public let steamShimVersion: String?
 
     public init(
         runtimeRoot: URL,
@@ -23,8 +25,10 @@ public struct RuntimeInspection: Equatable, Sendable {
         dxmtWineURL: URL? = nil,
         wineVersion: String?,
         dxmtVersion: String? = nil,
+        templateVersion: String? = nil,
         isPrefixInitialized: Bool,
-        steamShimURL: URL?
+        steamShimURL: URL?,
+        steamShimVersion: String? = nil
     ) {
         self.runtimeRoot = runtimeRoot
         self.prefixURL = prefixURL
@@ -35,8 +39,10 @@ public struct RuntimeInspection: Equatable, Sendable {
         self.dxmtWineURL = dxmtWineURL
         self.wineVersion = wineVersion
         self.dxmtVersion = dxmtVersion
+        self.templateVersion = templateVersion
         self.isPrefixInitialized = isPrefixInitialized
         self.steamShimURL = steamShimURL
+        self.steamShimVersion = steamShimVersion
     }
 
     public var isWineInstalled: Bool {
@@ -127,6 +133,16 @@ public struct RuntimeInspection: Equatable, Sendable {
         guard isWineInstalled, let wineVersion else { return false }
         return WineVersionParser.isVersion(wineVersion, olderThan: pinnedVersion)
     }
+
+    public func needsTemplateUpgrade(pinnedVersion: String) -> Bool {
+        guard isRuntimeLibrariesInstalled, let templateVersion else { return false }
+        return templateVersion != pinnedVersion
+    }
+
+    public func needsSteamShimUpgrade(pinnedVersion: String) -> Bool {
+        guard isSteamShimInstalled, let steamShimVersion else { return false }
+        return steamShimVersion != pinnedVersion
+    }
 }
 
 public struct RuntimeSetupProgress: Equatable, Sendable {
@@ -197,25 +213,20 @@ public struct RuntimeManager: Sendable {
         let frameworksDir = findFrameworksDirectory(in: runtimeRoot)
         let dxmtWineDir = findDXMTWineDirectory(in: runtimeRoot)
 
-        let versionURL = wineBundle.appendingPathComponent("version")
-        let wineVersion = (try? String(contentsOf: versionURL, encoding: .utf8))?
-            .split(separator: "\n")
-            .first
-            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-            .flatMap { $0.isEmpty ? nil : $0 }
-
-        let dxmtVersionURL = runtimeRoot.appendingPathComponent("dxmt/version")
-        let dxmtVersion = (try? String(contentsOf: dxmtVersionURL, encoding: .utf8))?
-            .split(separator: "\n")
-            .first
-            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-            .flatMap { $0.isEmpty ? nil : $0 }
+        let wineVersion = Self.readFirstLine(at: wineBundle.appendingPathComponent("version"))
+        let dxmtVersion = Self.readFirstLine(at: runtimeRoot.appendingPathComponent("dxmt/version"))
+        let templateVersion = Self.readFirstLine(
+            at: runtimeRoot.appendingPathComponent("template-version")
+        )
 
         let systemReg = prefixURL.appendingPathComponent("system.reg")
         let isPrefixInit = fileManager.fileExists(atPath: systemReg.path)
 
         let steamShimDir = runtimeRoot.appendingPathComponent("steam-shim", isDirectory: true)
         let steamShimURL = findSteam64Executable(in: steamShimDir)
+        let steamShimVersion = Self.readFirstLine(
+            at: steamShimDir.appendingPathComponent("version")
+        )
 
         return RuntimeInspection(
             runtimeRoot: runtimeRoot,
@@ -227,8 +238,10 @@ public struct RuntimeManager: Sendable {
             dxmtWineURL: dxmtWineDir,
             wineVersion: wineVersion,
             dxmtVersion: dxmtVersion,
+            templateVersion: templateVersion,
             isPrefixInitialized: isPrefixInit,
-            steamShimURL: steamShimURL
+            steamShimURL: steamShimURL,
+            steamShimVersion: steamShimVersion
         )
     }
 
@@ -256,7 +269,9 @@ public struct RuntimeManager: Sendable {
             current = inspect()
         }
 
-        if !current.isRuntimeLibrariesInstalled {
+        if !current.isRuntimeLibrariesInstalled
+            || current.needsTemplateUpgrade(pinnedVersion: templateArtifact.version)
+        {
             try await installRuntimeLibraries(
                 progressBase: 0.45,
                 progressSpan: 0.30,
@@ -266,7 +281,10 @@ public struct RuntimeManager: Sendable {
             current = inspect()
         }
 
-        if includeSteamShim && !current.isSteamShimInstalled {
+        if includeSteamShim
+            && (!current.isSteamShimInstalled
+                || current.needsSteamShimUpgrade(pinnedVersion: steamShimArtifact.version))
+        {
             try await installSteamShim(
                 progressBase: 0.75,
                 progressSpan: 0.10,
@@ -518,6 +536,12 @@ public struct RuntimeManager: Sendable {
         )
         try Self.replaceDirectorySafely(at: destinationFrameworks, with: extractedFrameworks)
         try Self.replaceDirectorySafely(at: destinationDXMT, with: extractedDXMT)
+        let templateVersionURL = runtimeRoot.appendingPathComponent("template-version")
+        try? "\(templateArtifact.version)\n".write(
+            to: templateVersionURL,
+            atomically: true,
+            encoding: .utf8
+        )
         onLog(.info, "Installed DXMT and Wine runtime libraries (\(templateArtifact.version)).")
     }
 
@@ -580,6 +604,12 @@ public struct RuntimeManager: Sendable {
 
         let destination = runtimeRoot.appendingPathComponent("steam-shim", isDirectory: true)
         try Self.replaceDirectorySafely(at: destination, with: stagingDir)
+        let shimVersionURL = destination.appendingPathComponent("version")
+        try? "\(steamShimArtifact.version)\n".write(
+            to: shimVersionURL,
+            atomically: true,
+            encoding: .utf8
+        )
         onLog(.info, "Installed Proton compatibility shim (\(steamShimArtifact.version)).")
     }
 
@@ -710,6 +740,14 @@ public struct RuntimeManager: Sendable {
             }
         }
         return nil
+    }
+
+    private static func readFirstLine(at url: URL) -> String? {
+        (try? String(contentsOf: url, encoding: .utf8))?
+            .split(separator: "\n")
+            .first
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
     }
 
     private static func replaceDirectorySafely(at destinationURL: URL, with sourceURL: URL) throws {

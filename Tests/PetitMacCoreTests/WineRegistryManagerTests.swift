@@ -82,4 +82,30 @@ struct WineRegistryManagerTests {
             )
         }
     }
+
+    @Test("Preserves CRLF line endings when updating existing registry files")
+    func preservesCRLFLineEndings() throws {
+        let tempPrefix = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "petitmac-reg-crlf-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: tempPrefix, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempPrefix) }
+
+        let userRegURL = WineRegistryManager.userRegistryURL(inPrefix: tempPrefix)
+        let initial =
+            "WINE REGISTRY Version 2\r\n\r\n[Software\\\\Wine\\\\Mac Driver] 1\r\n\"RetinaMode\"=\"N\"\r\n"
+        try initial.write(to: userRegURL, atomically: true, encoding: .utf8)
+
+        try WineRegistryManager.applyPrefixSettings(
+            enableRetinaMode: true,
+            windowsVersion: "win11",
+            toPrefix: tempPrefix
+        )
+
+        let updated = try String(contentsOf: userRegURL, encoding: .utf8)
+        #expect(updated.contains("\r\n"))
+        #expect(updated.contains("\"RetinaMode\"=\"Y\"\r\n"))
+        #expect(WineRegistryManager.readRetinaMode(prefixURL: tempPrefix) == true)
+    }
 }

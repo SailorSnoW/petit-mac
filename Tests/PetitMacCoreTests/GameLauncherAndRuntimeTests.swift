@@ -387,12 +387,26 @@ struct GameLauncherAndRuntimeTests {
         #expect(installed.isDXMTInstalled)
         #expect(installed.isRuntimeLibrariesInstalled)
         #expect(installed.dxmtVersion == "v0.80")
+        #expect(installed.templateVersion == LauncherConfiguration.pinnedTemplate.version)
         #expect(installed.isSteamShimInstalled)
+        #expect(installed.steamShimVersion == LauncherConfiguration.pinnedSteamShim.version)
         #expect(installed.isPrefixInitialized)
         #expect(installed.isReadyForDirectLaunch)
         #expect(installed.shortWineLabel == "Wine 11.0")
         #expect(!installed.needsEngineUpgrade(pinnedVersion: "11.0_1"))
         #expect(installed.needsEngineUpgrade(pinnedVersion: "11.0_2"))
+        #expect(
+            !installed.needsTemplateUpgrade(
+                pinnedVersion: LauncherConfiguration.pinnedTemplate.version
+            )
+        )
+        #expect(installed.needsTemplateUpgrade(pinnedVersion: "1.0.30"))
+        #expect(
+            !installed.needsSteamShimUpgrade(
+                pinnedVersion: LauncherConfiguration.pinnedSteamShim.version
+            )
+        )
+        #expect(installed.needsSteamShimUpgrade(pinnedVersion: "proton-10.0-5"))
         #expect(WineRegistryManager.readRetinaMode(prefixURL: prefixURL) == true)
 
         let winebootCall = runner.recordedInvocations.first {
@@ -422,5 +436,80 @@ struct GameLauncherAndRuntimeTests {
                 runtimeRoot.appendingPathComponent("Frameworks").path
             ) == true
         )
+
+        // Upgrading pinned template and shim versions triggers re-extraction and updates markers.
+        let bumpedTemplate = UpstreamArtifact(
+            name: "Template-1.0.30.tar.xz",
+            version: "1.0.30",
+            url: LauncherConfiguration.pinnedTemplate.url,
+            expectedByteCount: LauncherConfiguration.pinnedTemplate.expectedByteCount,
+            sha256: LauncherConfiguration.pinnedTemplate.sha256
+        )
+        let bumpedShim = UpstreamArtifact(
+            name: "steam-shim-proton-10.0-5.zip",
+            version: "proton-10.0-5",
+            url: LauncherConfiguration.pinnedSteamShim.url,
+            expectedByteCount: LauncherConfiguration.pinnedSteamShim.expectedByteCount,
+            sha256: LauncherConfiguration.pinnedSteamShim.sha256
+        )
+        let upgradeRunner = RecordingCommandRunner()
+        upgradeRunner.onRunHook = { executable, arguments, _ in
+            let fm = FileManager.default
+            if executable.lastPathComponent == "tar",
+                let destIndex = arguments.firstIndex(of: "-C"),
+                destIndex + 1 < arguments.count
+            {
+                let dest = URL(fileURLWithPath: arguments[destIndex + 1])
+                let bundleName = "Template-1.0.30.app"
+                let frameworksDir = dest.appendingPathComponent(
+                    "\(bundleName)/Contents/Frameworks/GStreamer.framework/Libraries/gstreamer-1.0",
+                    isDirectory: true
+                )
+                try fm.createDirectory(at: frameworksDir, withIntermediateDirectories: true)
+                try Data("dylib".utf8).write(
+                    to: dest.appendingPathComponent(
+                        "\(bundleName)/Contents/Frameworks/libinotify.0.dylib"
+                    )
+                )
+                let dxmtUnixDir = dest.appendingPathComponent(
+                    "\(bundleName)/Contents/SharedSupport/renderer/dxmt/wine/x86_64-unix",
+                    isDirectory: true
+                )
+                try fm.createDirectory(at: dxmtUnixDir, withIntermediateDirectories: true)
+                try Data("winemetal".utf8).write(
+                    to: dxmtUnixDir.appendingPathComponent("winemetal.so")
+                )
+                try Data("v0.81\n".utf8).write(
+                    to: dest.appendingPathComponent(
+                        "\(bundleName)/Contents/SharedSupport/renderer/dxmt/version"
+                    )
+                )
+            } else if executable.lastPathComponent == "ditto", arguments.count >= 3 {
+                let dest = URL(fileURLWithPath: arguments[2])
+                try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+                try Data([0x4D, 0x5A]).write(to: dest.appendingPathComponent("steam64.exe"))
+            }
+        }
+        let upgradedManager = RuntimeManager(
+            engineArtifact: LauncherConfiguration.pinnedEngine,
+            templateArtifact: bumpedTemplate,
+            steamShimArtifact: bumpedShim,
+            runtimeRoot: runtimeRoot,
+            prefixURL: prefixURL,
+            cacheDirectory: cacheDir,
+            downloader: StubArtifactDownloader(),
+            runner: upgradeRunner
+        )
+        let upgraded = try await upgradedManager.installOrRepairRuntime(
+            includeSteamShim: true,
+            enableRetinaMode: true,
+            onProgress: { _ in },
+            onLog: { _, _ in }
+        )
+        #expect(upgraded.templateVersion == "1.0.30")
+        #expect(upgraded.dxmtVersion == "v0.81")
+        #expect(upgraded.steamShimVersion == "proton-10.0-5")
+        #expect(upgradeRunner.recordedInvocations.contains { $0.0.lastPathComponent == "tar" })
+        #expect(upgradeRunner.recordedInvocations.contains { $0.0.lastPathComponent == "ditto" })
     }
 }
