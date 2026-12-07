@@ -15,6 +15,8 @@ if [ -z "${APP_VERSION:-}" ]; then
 fi
 APP_BUILD="${APP_BUILD:-$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo '1')}"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+SPARKLE_FEED_URL="${SPARKLE_FEED_URL:-https://github.com/SailorSnoW/petit-mac/releases/latest/download/appcast.xml}"
+SPARKLE_PUBLIC_ED_KEY="${SPARKLE_PUBLIC_ED_KEY:-/CA2P4Tw2l3zzE6wj6nWgZZhGIiwgAOLAISb4P2s3KI=}"
 
 cd "$ROOT_DIR"
 
@@ -30,9 +32,30 @@ if [ ! -x "$EXECUTABLE" ]; then
   exit 1
 fi
 
+SPARKLE_FRAMEWORK=""
+if [ -d "${BIN_DIR}/Sparkle.framework" ]; then
+  SPARKLE_FRAMEWORK="${BIN_DIR}/Sparkle.framework"
+else
+  SPARKLE_FRAMEWORK="$(find "${ROOT_DIR}/.build/artifacts" -path "*/Sparkle.xcframework/macos-*/Sparkle.framework" -type d 2>/dev/null | head -n 1 || true)"
+fi
+
+if [ -z "$SPARKLE_FRAMEWORK" ] || [ ! -d "$SPARKLE_FRAMEWORK" ]; then
+  echo "Error: Sparkle.framework not found in ${BIN_DIR} or .build/artifacts" >&2
+  exit 1
+fi
+
 rm -rf "$APP_BUNDLE"
-mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
+mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources" "${APP_BUNDLE}/Contents/Frameworks"
 cp "$EXECUTABLE" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
+ditto "$SPARKLE_FRAMEWORK" "${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework"
+
+if [ -f "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" ]; then
+  cp "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${APP_BUNDLE}/Contents/Resources/THIRD_PARTY_LICENSES.md"
+fi
+
+if ! otool -l "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" | grep -q "@executable_path/../Frameworks"; then
+  install_name_tool -add_rpath "@executable_path/../Frameworks" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
+fi
 
 echo "Generating app icon..."
 swift "${ROOT_DIR}/scripts/generate-icon.swift" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
@@ -72,20 +95,47 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
   <string>GNU GPL v3.0 or later — Unofficial community tool, not affiliated with HoYoverse / Cognosphere.</string>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
+  <key>SUEnableAutomaticChecks</key>
+  <true/>
+  <key>SUFeedURL</key>
+  <string>${SPARKLE_FEED_URL}</string>
+  <key>SUPublicEDKey</key>
+  <string>${SPARKLE_PUBLIC_ED_KEY}</string>
+  <key>SUScheduledCheckInterval</key>
+  <integer>86400</integer>
 </dict>
 </plist>
 EOF
 
-echo "Signing ${APP_BUNDLE} (identity: ${CODESIGN_IDENTITY})..."
-if [ "$CODESIGN_IDENTITY" = "-" ]; then
-  codesign --force --sign - "$APP_BUNDLE"
-else
-  set -- codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY"
-  if [ -n "${KEYCHAIN_PATH:-}" ]; then
-    set -- "$@" --keychain "$KEYCHAIN_PATH"
+sign_target() {
+  target_path="$1"
+  if [ "$CODESIGN_IDENTITY" = "-" ]; then
+    codesign --force --sign - "$target_path"
+  else
+    set -- codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY"
+    if [ -n "${KEYCHAIN_PATH:-}" ]; then
+      set -- "$@" --keychain "$KEYCHAIN_PATH"
+    fi
+    "$@" "$target_path"
   fi
-  "$@" "$APP_BUNDLE"
+}
+
+echo "Signing ${APP_BUNDLE} (identity: ${CODESIGN_IDENTITY})..."
+SPARKLE_CURRENT="${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework/Versions/Current"
+if [ -d "${SPARKLE_CURRENT}/XPCServices/Installer.xpc" ]; then
+  sign_target "${SPARKLE_CURRENT}/XPCServices/Installer.xpc"
 fi
+if [ -d "${SPARKLE_CURRENT}/XPCServices/Downloader.xpc" ]; then
+  sign_target "${SPARKLE_CURRENT}/XPCServices/Downloader.xpc"
+fi
+if [ -f "${SPARKLE_CURRENT}/Autoupdate" ]; then
+  sign_target "${SPARKLE_CURRENT}/Autoupdate"
+fi
+if [ -d "${SPARKLE_CURRENT}/Updater.app" ]; then
+  sign_target "${SPARKLE_CURRENT}/Updater.app"
+fi
+sign_target "${APP_BUNDLE}/Contents/Frameworks/Sparkle.framework"
+sign_target "$APP_BUNDLE"
 
 echo "Verifying code signature..."
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"

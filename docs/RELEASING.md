@@ -28,7 +28,30 @@ Petit Mac uses **Cocogitto** (`cog`) for SemVer versioning and automated changel
    base64 -i AuthKey_<KEY_ID>.p8 | pbcopy
    ```
 
-### C. Configure GitHub Repository Secrets
+### C. Generate a Sparkle EdDSA Signing Keypair
+
+Inside the Nix dev shell (`direnv allow` or `nix develop`), Sparkle's CLI tools (`generate_keys`, `sign_update`, `generate_appcast`) are preinstalled:
+
+1. Generate (or inspect) the Ed25519 keypair in your macOS Keychain:
+
+   ```sh
+   generate_keys --account "dev.petitmac.launcher"
+   ```
+
+2. Put the printed **public key** into `SPARKLE_PUBLIC_ED_KEY` in `scripts/bundle-app.sh` (it is safe to commit).
+3. Export the **private key** directly to GitHub Secrets without leaving it on disk (and back it up in your password manager):
+
+   ```sh
+   (
+     umask 077
+     KEY_FILE="$(mktemp /tmp/sparkle-ed-key.XXXXXX)"
+     trap 'rm -f "$KEY_FILE"' EXIT
+     generate_keys --account "dev.petitmac.launcher" -x "$KEY_FILE"
+     gh secret set SPARKLE_PRIVATE_ED_KEY < "$KEY_FILE"
+   )
+   ```
+
+### D. Configure GitHub Repository Secrets
 
 Go to **Settings -> Secrets and variables -> Actions -> New repository secret** and add:
 
@@ -39,6 +62,7 @@ Go to **Settings -> Secrets and variables -> Actions -> New repository secret** 
 | `APP_STORE_CONNECT_API_KEY_P8_BASE64` | Yes | Base64-encoded `AuthKey_<KEY_ID>.p8` file |
 | `APP_STORE_CONNECT_API_KEY_ID` | Yes | App Store Connect API Key ID |
 | `APP_STORE_CONNECT_API_ISSUER_ID` | Yes | App Store Connect API Issuer UUID |
+| `SPARKLE_PRIVATE_ED_KEY` | Yes | EdDSA private key exported via `generate_keys -x` to sign `appcast.xml` |
 | `APPLE_CODESIGN_IDENTITY` | Optional | Explicit signing identity string (auto-detected from the `.p12` if omitted) |
 
 ## 2. Cutting a Release
@@ -69,8 +93,9 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which automatically
 2. Builds `PetitMac.app` in `release` mode for Apple Silicon (`arm64`) with Hardened Runtime and Developer ID signature.
 3. Notarizes and staples `PetitMac.app` via `xcrun notarytool` + `xcrun stapler` and verifies with `spctl`.
 4. Packages `PetitMac-<version>-arm64.zip` (containing the stapled `.app`) and `PetitMac-<version>-arm64.dmg` (via `create-dmg`), then signs, notarizes, and staples the `.dmg`.
-5. Generates `SHA256SUMS.txt` and extracts the release changelog between the previous tag and `vX.Y.Z` via `cog changelog --at vX.Y.Z`.
-6. Publishes the GitHub Release (automatically marked as pre-release for tags like `v0.1.0-beta.1`).
+5. Signs `PetitMac-<version>-arm64.zip` with `SPARKLE_PRIVATE_ED_KEY` via `scripts/generate-appcast.sh` to produce `appcast.xml` (served to existing installs from `/releases/latest/download/appcast.xml`).
+6. Generates `SHA256SUMS.txt` and extracts the release changelog between the previous tag and `vX.Y.Z` via `cog changelog --at vX.Y.Z`.
+7. Publishes the GitHub Release (automatically marked as pre-release for tags like `v0.1.0-beta.1`).
 
 ## 3. Manual / Dry-Run Builds
 

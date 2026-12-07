@@ -16,6 +16,9 @@ let package = Package(
             targets: ["PetitMac"]
         ),
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1")
+    ],
     targets: [
         .binaryTarget(
             name: "PetitZstdFFI",
@@ -27,7 +30,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "PetitMac",
-            dependencies: ["PetitMacCore"]
+            dependencies: [
+                "PetitMacCore",
+                .product(name: "Sparkle", package: "Sparkle"),
+            ]
         ),
         .testTarget(
             name: "PetitMacCoreTests",

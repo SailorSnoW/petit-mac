@@ -20,12 +20,14 @@ struct PetitMacApp: App {
     @NSApplicationDelegateAdaptor(PetitMacAppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
     @State private var viewModel = LauncherViewModel()
+    @State private var appUpdater = AppUpdaterController()
 
     var body: some Scene {
         Window("Petit Mac", id: PetitMacSceneID.mainWindow) {
-            MainWindowView(viewModel: viewModel)
+            MainWindowView(viewModel: viewModel, appUpdater: appUpdater)
                 .task {
                     let model = viewModel
+                    appUpdater.attach(to: model)
                     appDelegate.onWillTerminate = { [weak model] in
                         model?.prepareForTermination()
                     }
@@ -49,6 +51,21 @@ struct PetitMacApp: App {
             }
 
             CommandGroup(after: .appInfo) {
+                if appUpdater.hasPendingRelaunch {
+                    Button("Restart to Apply Update…") {
+                        appUpdater.installPendingUpdateNow()
+                    }
+                    .disabled(viewModel.isBusy || viewModel.isGameRunning)
+                } else {
+                    Button("Check for Updates…") {
+                        appUpdater.checkForUpdates()
+                    }
+                    .disabled(
+                        !appUpdater.isAvailable || !appUpdater.canCheckForUpdates
+                            || viewModel.isBusy || viewModel.isGameRunning
+                    )
+                }
+
                 Divider()
                 Button("Runtime & Wine…") {
                     focusMainWindow()

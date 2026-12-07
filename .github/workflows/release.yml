@@ -62,6 +62,8 @@ jobs:
             APP_VERSION="0.0.0-dev.${GITHUB_SHA::7}"
           fi
 
+          APP_BUILD="$(git rev-list --count HEAD)"
+
           IS_PRERELEASE="false"
           if [[ "${RELEASE_TAG}" == *-* ]]; then
             IS_PRERELEASE="true"
@@ -69,11 +71,13 @@ jobs:
 
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "app_build=${APP_BUILD}" >> "$GITHUB_OUTPUT"
           echo "publish_release=${PUBLISH_RELEASE}" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
 
           echo "Release tag: ${RELEASE_TAG:-<dry-run>}"
           echo "App version: ${APP_VERSION}"
+          echo "App build: ${APP_BUILD}"
           echo "Publish release: ${PUBLISH_RELEASE}"
           echo "Pre-release: ${IS_PRERELEASE}"
 
@@ -97,6 +101,28 @@ jobs:
       - name: Install release tools
         run: brew install create-dmg cocogitto
 
+      - name: Install Sparkle signing CLI (SHA-256 verified)
+        id: sparkle_cli
+        shell: bash
+        run: |
+          set -euo pipefail
+          SPARKLE_VERSION="2.10.1"
+          SPARKLE_SHA256="1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
+          SPARKLE_DIR="${RUNNER_TEMP}/sparkle-${SPARKLE_VERSION}"
+          SPARKLE_ARCHIVE="${RUNNER_TEMP}/Sparkle-${SPARKLE_VERSION}.tar.xz"
+
+          curl -fsSL \
+            "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz" \
+            -o "${SPARKLE_ARCHIVE}"
+
+          printf '%s  %s\n' "${SPARKLE_SHA256}" "${SPARKLE_ARCHIVE}" | shasum -a 256 -c -
+
+          mkdir -p "${SPARKLE_DIR}"
+          tar -xJf "${SPARKLE_ARCHIVE}" -C "${SPARKLE_DIR}"
+          rm -f "${SPARKLE_ARCHIVE}"
+
+          echo "sign_update_bin=${SPARKLE_DIR}/bin/sign_update" >> "$GITHUB_OUTPUT"
+
       - name: Configure Apple Developer signing and notarization
         id: signing
         shell: bash
@@ -107,6 +133,7 @@ jobs:
           ASC_KEY_P8_B64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
           PUBLISH_RELEASE: ${{ steps.meta.outputs.publish_release }}
           ALLOW_UNSIGNED: ${{ inputs.allow_unsigned || false }}
         run: |
@@ -122,9 +149,19 @@ jobs:
             HAS_NOTARY="true"
           fi
 
+          HAS_SPARKLE_KEY="false"
+          if [[ -n "${SPARKLE_PRIVATE_ED_KEY}" ]]; then
+            HAS_SPARKLE_KEY="true"
+          fi
+          echo "has_sparkle_key=${HAS_SPARKLE_KEY}" >> "$GITHUB_OUTPUT"
+
           if [[ "${PUBLISH_RELEASE}" == "true" && "${ALLOW_UNSIGNED}" != "true" ]]; then
             if [[ "${HAS_CERT}" != "true" || "${HAS_NOTARY}" != "true" ]]; then
               echo "::error::Missing Apple signing or notarization secrets. Configure APPLE_DEVELOPER_CERTIFICATE_P12_BASE64, APPLE_DEVELOPER_CERTIFICATE_PASSWORD, APP_STORE_CONNECT_API_KEY_P8_BASE64, APP_STORE_CONNECT_API_KEY_ID, and APP_STORE_CONNECT_API_ISSUER_ID (see docs/RELEASING.md)."
+              exit 1
+            fi
+            if [[ "${HAS_SPARKLE_KEY}" != "true" ]]; then
+              echo "::error::Missing SPARKLE_PRIVATE_ED_KEY secret required to sign appcast.xml (see docs/RELEASING.md)."
               exit 1
             fi
           fi
@@ -197,6 +234,7 @@ jobs:
       - name: Build, sign, notarize, and package release artifacts
         env:
           APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          APP_BUILD: ${{ steps.meta.outputs.app_build }}
           CODESIGN_IDENTITY: ${{ steps.signing.outputs.codesign_identity }}
           KEYCHAIN_PATH: ${{ steps.signing.outputs.keychain_path }}
           APPLE_NOTARIZE: ${{ steps.signing.outputs.notarize }}
@@ -204,6 +242,19 @@ jobs:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
         run: sh scripts/package-release.sh
+
+      - name: Generate signed Sparkle appcast
+        if: steps.signing.outputs.has_sparkle_key == 'true'
+        env:
+          ARCHIVE_PATH: dist/PetitMac-${{ steps.meta.outputs.app_version }}-arm64.zip
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          APP_BUILD: ${{ steps.meta.outputs.app_build }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          REPO_SLUG: ${{ github.repository }}
+          OUTPUT_PATH: dist/appcast.xml
+          SIGN_UPDATE_BIN: ${{ steps.sparkle_cli.outputs.sign_update_bin }}
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+        run: sh scripts/generate-appcast.sh
 
       - name: Generate release notes
         if: steps.meta.outputs.publish_release == 'true'
@@ -241,6 +292,7 @@ jobs:
             dist/*.dmg
             dist/*.zip
             dist/SHA256SUMS.txt
+            dist/*.xml
           retention-days: 14
 
       - name: Publish GitHub Release
@@ -254,14 +306,18 @@ jobs:
         run: |
           set -euo pipefail
           NOTES_FILE="${RUNNER_TEMP}/RELEASE_NOTES.md"
+          RELEASE_ASSETS=(dist/*.dmg dist/*.zip dist/SHA256SUMS.txt)
+          if [[ -f dist/appcast.xml ]]; then
+            RELEASE_ASSETS+=(dist/appcast.xml)
+          fi
 
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_TAG}" dist/*.dmg dist/*.zip dist/SHA256SUMS.txt --clobber
+            gh release upload "${RELEASE_TAG}" "${RELEASE_ASSETS[@]}" --clobber
             gh release edit "${RELEASE_TAG}" --notes-file "${NOTES_FILE}"
           else
             ARGS=(
               release create "${RELEASE_TAG}"
-              dist/*.dmg dist/*.zip dist/SHA256SUMS.txt
+              "${RELEASE_ASSETS[@]}"
               --title "Petit Mac ${RELEASE_TAG}"
               --notes-file "${NOTES_FILE}"
             )
@@ -280,3 +336,4 @@ jobs:
         run: |
           security delete-keychain "${RUNNER_TEMP}/petitmac-signing.keychain-db" 2>/dev/null || true
           rm -f "${RUNNER_TEMP}/developer-id.p12" "${RUNNER_TEMP}"/AuthKey_*.p8
+          rm -rf "${RUNNER_TEMP}"/sparkle-*

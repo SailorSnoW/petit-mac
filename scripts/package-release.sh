@@ -35,7 +35,10 @@ if [ -z "${APP_VERSION:-}" ]; then
   fi
 fi
 
+APP_BUILD="${APP_BUILD:-$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo '1')}"
+
 export APP_VERSION
+export APP_BUILD
 export CODESIGN_IDENTITY
 
 ARTIFACT_BASE="${APP_NAME}-${APP_VERSION}-${ARCH}"

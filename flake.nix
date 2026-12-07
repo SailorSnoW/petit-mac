@@ -23,6 +23,30 @@
           pkgs = import nixpkgs {
             inherit system;
           };
+
+          sparkle = pkgs.stdenvNoCC.mkDerivation rec {
+            pname = "sparkle";
+            version = "2.10.1";
+
+            src = pkgs.fetchurl {
+              url = "https://github.com/sparkle-project/Sparkle/releases/download/${version}/Sparkle-${version}.tar.xz";
+              sha256 = "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27";
+            };
+
+            sourceRoot = ".";
+            dontFixup = true;
+
+            installPhase = ''
+              runHook preInstall
+              mkdir -p "$out/bin"
+              for tool in generate_keys sign_update generate_appcast BinaryDelta; do
+                if [ -x "bin/$tool" ]; then
+                  cp -a "bin/$tool" "$out/bin/$tool"
+                fi
+              done
+              runHook postInstall
+            '';
+          };
         in
         {
           formatter = pkgs.nixfmt;
@@ -34,6 +58,7 @@
               nixfmt
               create-dmg
               rustup
+              sparkle
             ];
 
             shellHook = ''

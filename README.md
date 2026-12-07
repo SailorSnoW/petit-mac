@@ -14,6 +14,7 @@ Unofficial, open-source native macOS launcher to download, verify, update, and p
 - **Direct Launch with Wine 11 + DXMT**: Manages a self-contained **Wine 11 + DXMT** (`MSync`) runtime and isolated Windows 11 prefix (SHA-256 verified downloads), launching `PetitPlanet.exe` directly with one click and tracking play time.
 - **Live Petit Planet Launcher HUD**: Full-bleed widescreen animated video & artwork, Version Highlights, live announcements/events, and social links fetched at runtime from the official HoYoPlay public API (cached locally with an offline celestial starfield fallback).
 - **Per-Game Controls & Storage Tools**: Frame rate limit (`Off / 30 / 60 / 90 / 120`), Metal Performance HUD, Retina Mode (HiDPI), MSync/ESync toggle, adopt existing installation, disk usage breakdown, cache cleanup, and live diagnostics logs.
+- **Native Launcher Updates (Sparkle 2)**: EdDSA-signed, Apple-notarized in-app updates fetched from GitHub Releases without interrupting active game sessions or downloads.
 
 ## Requirements & Stack
 
@@ -47,4 +48,4 @@ See [AGENTS.md](./AGENTS.md) for contributor, legal, and commit conventions, and
 
 ## License
 
-**GNU GPL v3.0 or later** ([LICENSE](./LICENSE)), compatible with Wine/Sikarugir (`LGPL-2.1`), DXMT (`LGPL-2.1+`), `ruzstd` (`MIT`), and Proton's launcher shim (`BSD-3-Clause`). _Petit Planet_ and _HoYoPlay_ are the property of HoYoverse / Cognosphere.
+**GNU GPL v3.0 or later** ([LICENSE](./LICENSE)), compatible with Sparkle (`MIT`, see [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)), Wine/Sikarugir (`LGPL-2.1`), DXMT (`LGPL-2.1+`), `ruzstd` (`MIT`), and Proton's launcher shim (`BSD-3-Clause`). _Petit Planet_ and _HoYoPlay_ are the property of HoYoverse / Cognosphere.

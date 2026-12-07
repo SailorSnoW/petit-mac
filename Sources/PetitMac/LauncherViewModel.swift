@@ -1118,7 +1118,7 @@ final class LauncherViewModel {
         }
     }
 
-    private func appendLog(_ level: LogEntry.Level, _ message: String) {
+    func appendLog(_ level: LogEntry.Level, _ message: String) {
         logs.append(LogEntry(level: level, message: message))
         if logs.count > 500 {
             logs.removeFirst(logs.count - 500)

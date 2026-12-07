@@ -4,6 +4,7 @@ import SwiftUI
 
 struct MainWindowView: View {
     @Bindable var viewModel: LauncherViewModel
+    @Bindable var appUpdater: AppUpdaterController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -14,6 +15,11 @@ struct MainWindowView: View {
 
             if let error = viewModel.errorBanner {
                 errorBanner(error)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 14)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            } else if appUpdater.hasPendingRelaunch, !viewModel.isGameRunning, !viewModel.isBusy {
+                pendingUpdateBanner
                     .padding(.horizontal, 28)
                     .padding(.top, 14)
                     .transition(.opacity.combined(with: .move(edge: .top)))
@@ -59,7 +65,7 @@ struct MainWindowView: View {
             case .runtime:
                 RuntimeSetupSheet(viewModel: viewModel)
             case .settings:
-                GameSettingsSheet(viewModel: viewModel)
+                GameSettingsSheet(viewModel: viewModel, appUpdater: appUpdater)
             case .storage:
                 StorageSheet(viewModel: viewModel)
             case .diagnostics:
@@ -258,6 +264,38 @@ struct MainWindowView: View {
             cornerRadius: 14,
             tint: PetitStyle.coral.opacity(0.24),
             borderColor: PetitStyle.coral.opacity(0.55)
+        )
+    }
+
+    private var pendingUpdateBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(PetitStyle.starGold)
+
+            Text(
+                appUpdater.pendingUpdateVersion.map {
+                    "Petit Mac v\($0) is ready to install."
+                } ?? "A Petit Mac launcher update is ready to install."
+            )
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Button("Restart & Update") {
+                appUpdater.installPendingUpdateNow()
+            }
+            .adaptiveGlassButton()
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 520, alignment: .leading)
+        .adaptiveGlassCard(
+            cornerRadius: 14,
+            tint: PetitStyle.starGold.opacity(0.20),
+            borderColor: PetitStyle.starGold.opacity(0.45)
         )
     }
 
@@ -535,6 +573,27 @@ struct MainWindowView: View {
                 Label("Refresh Updates & News", systemImage: "arrow.clockwise")
             }
             .disabled(viewModel.isBusy || viewModel.isRefreshingMetadata)
+
+            if appUpdater.isAvailable {
+                Button {
+                    if appUpdater.hasPendingRelaunch {
+                        appUpdater.installPendingUpdateNow()
+                    } else {
+                        appUpdater.checkForUpdates()
+                    }
+                } label: {
+                    Label(
+                        appUpdater.hasPendingRelaunch
+                            ? "Restart to Apply Launcher Update…"
+                            : "Check for Launcher Updates…",
+                        systemImage: "arrow.triangle.2.circlepath"
+                    )
+                }
+                .disabled(
+                    (!appUpdater.hasPendingRelaunch && !appUpdater.canCheckForUpdates)
+                        || viewModel.isBusy || viewModel.isGameRunning
+                )
+            }
 
             if viewModel.isGameInstalled {
                 Divider()

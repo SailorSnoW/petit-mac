@@ -3,6 +3,7 @@ import SwiftUI
 
 struct GameSettingsSheet: View {
     @Bindable var viewModel: LauncherViewModel
+    @Bindable var appUpdater: AppUpdaterController
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -119,6 +120,68 @@ struct GameSettingsSheet: View {
                     )
                 )
             }
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(PetitStyle.surfaceWell)
+            )
+
+            // Launcher Updates (Sparkle)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Launcher Updates")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(PetitStyle.inkPrimary)
+                        Text(
+                            appUpdater.isAvailable
+                                ? "Petit Mac \(viewModel.appVersionLabel) · Signed updates via GitHub Releases"
+                                : "Petit Mac \(viewModel.appVersionLabel) · Run from PetitMac.app to enable auto-updates"
+                        )
+                        .font(.caption2)
+                        .foregroundStyle(PetitStyle.inkSecondary)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        if appUpdater.hasPendingRelaunch {
+                            appUpdater.installPendingUpdateNow()
+                        } else {
+                            appUpdater.checkForUpdates()
+                        }
+                    } label: {
+                        Text(appUpdater.hasPendingRelaunch ? "Restart & Update" : "Check Now")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .adaptiveGlassButton()
+                    .controlSize(.small)
+                    .disabled(
+                        !appUpdater.isAvailable
+                            || (!appUpdater.hasPendingRelaunch && !appUpdater.canCheckForUpdates)
+                            || viewModel.isBusy || viewModel.isGameRunning
+                    )
+                }
+
+                if appUpdater.isAvailable {
+                    Divider().overlay(PetitStyle.border.opacity(0.35))
+
+                    HStack(spacing: 12) {
+                        Text("Automatically check for launcher updates")
+                            .font(.caption)
+                            .foregroundStyle(PetitStyle.inkPrimary)
+                        Spacer()
+                        Toggle(
+                            "Automatically check for launcher updates",
+                            isOn: $appUpdater.automaticallyChecksForUpdates
+                        )
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .tint(PetitStyle.starGold)
+                    }
+                }
+            }
+            .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(PetitStyle.surfaceWell)
