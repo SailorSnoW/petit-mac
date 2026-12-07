@@ -41,6 +41,8 @@ func orchestratorPreparesFullWrapperAndBindsHoYoPlay() async throws {
     #expect(inspection.hasVCRuntime)
     #expect(inspection.hasHoYoPlay)
     #expect(inspection.settings?.programPath == "/Program Files/HoYoPlay/launcher.exe")
+    #expect(inspection.settings?.enableRetinaMode == true)
+    #expect(WineRegistryManager.readRetinaMode(wrapperURL: wrapperURL) == true)
     #expect(runner.invocations.contains { $0.arguments == ["WSS-winetricks", "vcrun2022"] })
     #expect(
         FileManager.default.isExecutableFile(
@@ -329,6 +331,16 @@ private func simulateToolExecution(
                 withIntermediateDirectories: true
             )
             try Data("reg".utf8).write(to: paths.systemRegistryURL)
+            let userReg = """
+                WINE REGISTRY Version 2
+
+                [Software\\\\Wine\\\\Fonts]
+                "LogPixels"=dword:00000060
+
+                [Software\\\\Wine\\\\Mac Driver]
+                "LeftCommandIsCtrl"="Y"
+                """
+            try userReg.write(to: paths.userRegistryURL, atomically: true, encoding: .utf8)
             // Mirror Wine 11's fresh prefix builtin stub so orchestrator tests cover vcrun2022.
             var builtinStub = Data([0x4D, 0x5A])
             builtinStub.append(Data("Wine builtin DLL".utf8))

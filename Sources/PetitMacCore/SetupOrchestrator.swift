@@ -356,6 +356,23 @@ public struct SetupOrchestrator: Sendable {
             throw OrchestratorError.sikarugirExecutableMissing(executable)
         }
 
+        let programPath =
+            (try? WrapperPlistManager.readSettings(wrapperURL: wrapperURL))?.programPath
+            ?? configuration.launcherExecutablePath
+        let launcherExe = WineRegistryManager.launcherExecutableName(from: programPath)
+        do {
+            try WineRegistryManager.ensureDisplayDefaults(
+                defaultRetinaMode: configuration.enableRetinaMode,
+                launcherExecutableName: launcherExe,
+                to: wrapperURL
+            )
+        } catch {
+            onLog(
+                .warning,
+                "Could not update Wine display settings: \(error.localizedDescription)"
+            )
+        }
+
         onLog(.command, "Launching \(wrapperURL.lastPathComponent) (DXMT + MSync)")
         let result = try await runner.run(
             executableURL: executable,
@@ -436,12 +453,27 @@ public struct SetupOrchestrator: Sendable {
     public func updateWrapperSettings(
         at wrapperURL: URL,
         enableMetalHUD: Bool,
-        enableMSync: Bool
+        enableMSync: Bool,
+        enableRetinaMode: Bool = true
     ) throws -> WrapperInspection {
         var settings = try WrapperPlistManager.readSettings(wrapperURL: wrapperURL)
         settings.enableMetalHUD = enableMetalHUD
         settings.enableMSync = enableMSync
+        settings.enableRetinaMode = enableRetinaMode
         try WrapperPlistManager.applySettings(settings, to: wrapperURL)
+
+        let paths = WrapperPaths(wrapperURL: wrapperURL)
+        if FileManager.default.fileExists(atPath: paths.userRegistryURL.path) {
+            let launcherExe = WineRegistryManager.launcherExecutableName(from: settings.programPath)
+            try WineRegistryManager.applyDisplaySettings(
+                WineDisplaySettings(
+                    enableRetinaMode: enableRetinaMode,
+                    hideLauncherTitleBar: true
+                ),
+                launcherExecutableName: launcherExe,
+                to: wrapperURL
+            )
+        }
         return inspector.inspectWrapper(at: wrapperURL)
     }
 
@@ -565,6 +597,15 @@ public struct SetupOrchestrator: Sendable {
                 tailOutput: lastLines(prefixResult.output)
             )
         }
+
+        let launcherExe = WineRegistryManager.launcherExecutableName(
+            from: configuration.launcherExecutablePath
+        )
+        try WineRegistryManager.ensureDisplayDefaults(
+            defaultRetinaMode: configuration.enableRetinaMode,
+            launcherExecutableName: launcherExe,
+            to: wrapperURL
+        )
     }
 
     private func installVCRuntime(
@@ -655,6 +696,12 @@ public struct SetupOrchestrator: Sendable {
             )
         settings.programPath = detectedLauncherPath ?? configuration.launcherExecutablePath
         try WrapperPlistManager.applySettings(settings, to: wrapperURL)
+        let launcherExe = WineRegistryManager.launcherExecutableName(from: settings.programPath)
+        try? WineRegistryManager.ensureDisplayDefaults(
+            defaultRetinaMode: configuration.enableRetinaMode,
+            launcherExecutableName: launcherExe,
+            to: wrapperURL
+        )
     }
 
     private func extractTarXZ(

@@ -45,6 +45,10 @@ public struct WrapperPaths: Sendable, Equatable {
         prefixURL.appendingPathComponent("system.reg")
     }
 
+    public var userRegistryURL: URL {
+        prefixURL.appendingPathComponent("user.reg")
+    }
+
     public var driveCURL: URL {
         prefixURL.appendingPathComponent("drive_c", isDirectory: true)
     }

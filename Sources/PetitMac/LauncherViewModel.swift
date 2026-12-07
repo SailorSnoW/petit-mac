@@ -3,11 +3,49 @@ import Foundation
 import Observation
 import PetitMacCore
 
-enum LauncherMode: Equatable {
-    case welcome
-    case setup
-    case ready
+enum LauncherSheet: String, Identifiable {
+    case install
+    case runtime
+    case settings
+    case storage
+    case diagnostics
+
+    var id: String { rawValue }
+}
+
+enum ActiveOperation: Equatable {
+    case installingRosetta
+    case settingUpRuntime
+    case installingGame
+    case updatingGame
+    case verifyingGame
+
+    var label: String {
+        switch self {
+        case .installingRosetta:
+            "Installing Rosetta 2"
+        case .settingUpRuntime:
+            "Setting Up Runtime"
+        case .installingGame:
+            "Installing"
+        case .updatingGame:
+            "Updating"
+        case .verifyingGame:
+            "Verifying"
+        }
+    }
+}
+
+enum LauncherPrimaryAction: Equatable {
+    case unsupportedMacOS
+    case installRosetta
     case running
+    case working
+    case resumeDownload
+    case installGame
+    case setupRuntime
+    case updateGame(version: String)
+    case play
 }
 
 enum LauncherStatusTone: Equatable {
@@ -24,205 +62,223 @@ struct LauncherStatusPresentation: Equatable {
     let tone: LauncherStatusTone
 }
 
-extension SetupStepID {
-    var friendlyTitle: String {
-        switch self {
-        case .systemCheck:
-            "Mac Compatibility"
-        case .downloadTemplate:
-            "App Container"
-        case .downloadEngine:
-            "Graphics & Wine Engine"
-        case .assembleWrapper:
-            "Game Environment"
-        case .installVCRuntime:
-            "Windows Libraries"
-        case .installHoYoPlay:
-            "HoYoPlay Launcher"
-        }
-    }
-
-    var friendlySubtitle: String {
-        switch self {
-        case .systemCheck:
-            "Checks macOS 14.6+ and Rosetta 2"
-        case .downloadTemplate:
-            "Open-source Sikarugir container (SHA-256 verified)"
-        case .downloadEngine:
-            "Wine 11 + native Metal DXMT (SHA-256 verified)"
-        case .assembleWrapper:
-            "Creates an isolated Windows environment on your Mac"
-        case .installVCRuntime:
-            "Visual C++ libraries required by HoYoPlay"
-        case .installHoYoPlay:
-            "Official HoYoPlay client for Petit Planet"
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class LauncherViewModel {
     var systemStatus: SystemStatus
-    var wrapperInspection: WrapperInspection
-    var steps: [SetupStepState]
+    var runtimeInspection: RuntimeInspection
+    var gameRecord: GameInstallRecord
+    var preferences: LauncherPreferences
+    var assets: ResolvedHoYoPlayAssets?
+    var remoteBuild: SophonBuild?
+    var storageSummary = StorageSummary()
     var logs: [LogEntry] = []
-    var detectedInstallerURL: URL?
 
-    var isWorking = false
+    var activeOperation: ActiveOperation?
+    var sophonProgress: SophonProgress?
+    var runtimeProgress: RuntimeSetupProgress?
     var isGameRunning = false
-    var isUpdatingEngine = false
-    var updateProgress: Double = 0
-    var updateStatusText: String?
+    var isRefreshingMetadata = false
 
-    var isLogsSheetPresented = false
-    var isSettingsPopoverPresented = false
-    var isFileImporterPresented = false
-    var isResetConfirmationPresented = false
-    var showWelcomeStepsDisclosure = false
+    var activeSheet: LauncherSheet?
+    var isUninstallConfirmationPresented = false
+    var isResetAllConfirmationPresented = false
     var errorBanner: String?
 
-    var enableMetalHUD = false
-    var enableMSync = true
+    // Draft values inside Install / Voice Packs sheet
+    var draftInstallDirectory: URL
+    var draftSelectedVoices: Set<VoiceLanguage>
 
     private let inspector: any WrapperInspecting
-    private let orchestrator: SetupOrchestrator
+    private let stateStore: GameStateStore
+    private let hoYoPlayService: HoYoPlayService
+    private let sophonClient: SophonClient
+    private let sophonInstaller: SophonInstaller
+    private let runtimeManager: RuntimeManager
+    private let gameLauncher: GameLauncher
     private let appVersion: AppVersion
+
     private var activeTask: Task<Void, Never>?
     private var gameTask: Task<Void, Never>?
+    private var didStartBootstrap = false
 
     init(
         inspector: any WrapperInspecting = WrapperInspector(),
-        orchestrator: SetupOrchestrator = SetupOrchestrator(),
+        stateStore: GameStateStore = GameStateStore(),
+        hoYoPlayService: HoYoPlayService = HoYoPlayService(),
+        sophonClient: SophonClient = SophonClient(),
+        sophonInstaller: SophonInstaller = SophonInstaller(),
+        runtimeManager: RuntimeManager = RuntimeManager(),
+        gameLauncher: GameLauncher = GameLauncher(),
         appVersion: AppVersion = .current
     ) {
         self.inspector = inspector
-        self.orchestrator = orchestrator
+        self.stateStore = stateStore
+        self.hoYoPlayService = hoYoPlayService
+        self.sophonClient = sophonClient
+        self.sophonInstaller = sophonInstaller
+        self.runtimeManager = runtimeManager
+        self.gameLauncher = gameLauncher
         self.appVersion = appVersion
+
         self.systemStatus = inspector.inspectSystem()
-        self.wrapperInspection = inspector.inspectManagedWrapper()
-        self.steps = SetupStepID.allCases.map { SetupStepState(id: $0) }
-        self.detectedInstallerURL = inspector.detectInstallerInDownloads()
-        syncSettingsFromInspection()
-        syncStepsFromInspection()
+        self.runtimeInspection = runtimeManager.inspect()
+        let reconciled = Self.reconcileRecordWithDisk(stateStore.loadRecord())
+        self.gameRecord = reconciled
+        self.preferences = stateStore.loadPreferences()
+        self.draftInstallDirectory = reconciled.installDirectoryURL
+        self.draftSelectedVoices = Set(
+            reconciled.selectedVoices.isEmpty ? [.english] : reconciled.selectedVoices
+        )
     }
 
-    var launcherMode: LauncherMode {
-        if isGameRunning {
-            return .running
-        }
-        if isReadyToPlay {
-            return .ready
-        }
-        if isWorking || hasStartedSetup {
-            return .setup
-        }
-        return .welcome
-    }
+    // MARK: - Computed Presentation State
 
-    var statusPresentation: LauncherStatusPresentation {
-        if isGameRunning {
-            return LauncherStatusPresentation(label: "Playing", tone: .active)
-        }
-        if isUpdatingEngine {
-            return LauncherStatusPresentation(label: "Updating", tone: .progress)
-        }
-        if isWorking {
-            return LauncherStatusPresentation(label: "Setting Up", tone: .progress)
-        }
-        if isReadyToPlay {
-            return LauncherStatusPresentation(label: "Ready", tone: .ready)
-        }
-        if !systemStatus.isMacOSSupported {
-            return LauncherStatusPresentation(label: "Unsupported", tone: .error)
-        }
-        if needsRosettaInstall {
-            return LauncherStatusPresentation(label: "Needs Rosetta", tone: .warning)
-        }
-        return LauncherStatusPresentation(label: "Setup", tone: .neutral)
-    }
-
-    var hasStartedSetup: Bool {
-        if wrapperInspection.exists {
-            return true
-        }
-        return steps.contains { step in
-            guard step.id != .systemCheck else { return false }
-            switch step.status {
-            case .pending:
-                return false
-            case .inProgress, .waitingForUser, .completed, .failed:
-                return true
-            }
-        }
-    }
-
-    var shouldShowHoYoPlayCard: Bool {
-        guard !isReadyToPlay,
-            let step = steps.first(where: { $0.id == .installHoYoPlay })
-        else { return false }
-
-        switch step.status {
-        case .waitingForUser, .failed:
-            return true
-        default:
-            return false
-        }
-    }
-
-    var isWaitingForHoYoPlayWindow: Bool {
-        guard isWorking,
-            let step = steps.first(where: { $0.id == .installHoYoPlay }),
-            case .inProgress(let progress, _) = step.status
-        else { return false }
-        return (progress ?? 0) >= 0.8
+    var isBusy: Bool {
+        activeOperation != nil
     }
 
     var needsRosettaInstall: Bool {
         systemStatus.isAppleSilicon && !systemStatus.isRosettaInstalled
     }
 
-    var hasLogErrors: Bool {
-        logs.contains { $0.level == .error }
+    var isGameInstalled: Bool {
+        gameRecord.status == .installed && gameRecord.hasExecutableOnDisk
     }
 
-    var overallProgress: Double {
-        if isUpdatingEngine {
-            return updateProgress
-        }
-        return SetupStepState.computeOverallProgress(for: steps)
+    var remoteVersionTag: String? {
+        remoteBuild?.tag ?? assets?.snapshot.branchInfo?.tag
     }
 
-    var overallPercentText: String {
-        "\(Int((overallProgress * 100).rounded()))%"
+    var hasGameUpdate: Bool {
+        guard isGameInstalled, let remote = remoteVersionTag else { return false }
+        guard let installed = gameRecord.installedVersion else { return false }
+        return installed != remote
     }
 
-    var completedStepCount: Int {
-        steps.filter { $0.status.isCompleted }.count
-    }
-
-    var isReadyToPlay: Bool {
-        wrapperInspection.isReadyToLaunch
-    }
-
-    var pinnedEngineArtifact: UpstreamArtifact {
-        orchestrator.configuration.engineArtifact
+    var needsRuntimeSetup: Bool {
+        !runtimeInspection.isReadyForDirectLaunch
+            || (preferences.enableCompatibilityLayer && !runtimeInspection.isSteamShimInstalled)
     }
 
     var needsEngineUpgrade: Bool {
-        wrapperInspection.needsPinnedEngineUpgrade(
-            pinnedVersion: pinnedEngineArtifact.version
-        )
+        runtimeInspection.needsEngineUpgrade(pinnedVersion: runtimeManager.engineArtifact.version)
     }
 
-    var isBusy: Bool {
-        isWorking || isUpdatingEngine
+    var hasRuntimeAttention: Bool {
+        needsRuntimeSetup || needsEngineUpgrade
+    }
+
+    var primaryAction: LauncherPrimaryAction {
+        if !systemStatus.isMacOSSupported {
+            return .unsupportedMacOS
+        }
+        if isGameRunning {
+            return .running
+        }
+        if isBusy {
+            return .working
+        }
+        if needsRosettaInstall {
+            return .installRosetta
+        }
+        if gameRecord.status == .paused {
+            return .resumeDownload
+        }
+        if !isGameInstalled {
+            return .installGame
+        }
+        if needsRuntimeSetup {
+            return .setupRuntime
+        }
+        if hasGameUpdate, let remote = remoteVersionTag {
+            return .updateGame(version: remote)
+        }
+        return .play
+    }
+
+    var statusPresentation: LauncherStatusPresentation {
+        if isGameRunning {
+            return LauncherStatusPresentation(label: "Playing", tone: .active)
+        }
+        if let op = activeOperation {
+            let pct = Int((currentProgressFraction * 100).rounded())
+            return LauncherStatusPresentation(
+                label: pct > 0 ? "\(op.label) \(pct)%" : op.label,
+                tone: .progress
+            )
+        }
+        if !systemStatus.isMacOSSupported {
+            return LauncherStatusPresentation(label: "Unsupported", tone: .error)
+        }
+        if needsRosettaInstall {
+            return LauncherStatusPresentation(label: "Rosetta Needed", tone: .warning)
+        }
+        if gameRecord.status == .paused {
+            return LauncherStatusPresentation(label: "Paused", tone: .warning)
+        }
+        if hasGameUpdate, let remote = remoteVersionTag {
+            return LauncherStatusPresentation(label: "Update \(remote)", tone: .progress)
+        }
+        if isGameInstalled && !needsRuntimeSetup {
+            return LauncherStatusPresentation(label: "Ready", tone: .ready)
+        }
+        if isGameInstalled {
+            return LauncherStatusPresentation(label: "Runtime Needed", tone: .warning)
+        }
+        return LauncherStatusPresentation(label: "Not Installed", tone: .neutral)
+    }
+
+    var currentProgressFraction: Double {
+        if let sophon = sophonProgress {
+            return sophon.fractionCompleted
+        }
+        if let runtime = runtimeProgress {
+            return runtime.fractionCompleted
+        }
+        return 0
+    }
+
+    var progressHeadline: String {
+        if let sophon = sophonProgress {
+            return sophon.formattedHeadline
+        }
+        if let runtime = runtimeProgress {
+            let pct = Int((runtime.fractionCompleted * 100).rounded())
+            return "\(runtime.title) \(pct)%"
+        }
+        return activeOperation?.label ?? "Working…"
+    }
+
+    var progressDetail: String {
+        if let sophon = sophonProgress {
+            return sophon.formattedDetail
+        }
+        if let runtime = runtimeProgress {
+            return runtime.detail
+        }
+        return ""
     }
 
     var runtimeSummaryText: String {
-        let wine = shortWineVersionLabel
-        let sync = enableMSync ? "MSync" : "ESync"
+        let wine = runtimeInspection.shortWineLabel
+        let sync = preferences.enableMSync ? "MSync" : "ESync"
         return "\(wine) · DXMT · \(sync)"
+    }
+
+    var installedVersionBadge: String? {
+        guard isGameInstalled else { return nil }
+        if let installed = gameRecord.installedVersion {
+            if hasGameUpdate, let remote = remoteVersionTag {
+                return "\(installed) → \(remote)"
+            }
+            return installed
+        }
+        return remoteVersionTag ?? "Installed"
+    }
+
+    var hasLogErrors: Bool {
+        logs.contains { $0.level == .error }
     }
 
     var appVersionLabel: String {
@@ -231,50 +287,6 @@ final class LauncherViewModel {
 
     var appVersionDetail: String {
         appVersion.detailedLabel
-    }
-
-    var shortWineVersionLabel: String {
-        WineVersionParser.shortLabel(for: wrapperInspection.wineVersion)
-    }
-
-    var abbreviatedWrapperPath: String {
-        let path = wrapperInspection.wrapperURL.path
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if path.hasPrefix(home) {
-            return "~" + path.dropFirst(home.count)
-        }
-        return path
-    }
-
-    var activeStep: SetupStepState? {
-        steps.first(where: { $0.status.isInProgress })
-            ?? steps.first(where: {
-                if case .waitingForUser = $0.status { return true }
-                return false
-            })
-            ?? steps.first(where: { $0.status.isFailed })
-    }
-
-    var headlineStatus: String {
-        if isGameRunning {
-            return "Playing Petit Planet"
-        }
-        if isUpdatingEngine {
-            return "Updating Engine"
-        }
-        if let active = activeStep {
-            return active.id.friendlyTitle
-        }
-        if isReadyToPlay {
-            return "Ready to Play"
-        }
-        if !systemStatus.isMacOSSupported {
-            return "macOS Update Required"
-        }
-        if needsRosettaInstall {
-            return "Rosetta 2 Required"
-        }
-        return "Ready to Set Up"
     }
 
     var menuBarSymbolName: String {
@@ -287,23 +299,85 @@ final class LauncherViewModel {
         return "sparkles"
     }
 
+    var pinnedEngineArtifact: UpstreamArtifact {
+        runtimeManager.engineArtifact
+    }
+
+    var pinnedSteamShimArtifact: UpstreamArtifact {
+        runtimeManager.steamShimArtifact
+    }
+
+    var abbreviatedInstallPath: String {
+        Self.abbreviatePath(gameRecord.installDirectoryPath)
+    }
+
+    var abbreviatedRuntimePath: String {
+        Self.abbreviatePath(runtimeManager.runtimeRoot.path)
+    }
+
+    // MARK: - Lifecycle & Refresh
+
+    func bootstrapOnAppear() async {
+        guard !didStartBootstrap else { return }
+        didStartBootstrap = true
+
+        gameLauncher.recoverInterruptedSession(in: gameRecord.installDirectoryURL)
+
+        if let cached = await hoYoPlayService.loadCached() {
+            assets = cached
+        }
+
+        async let metadataTask: Void = refreshMetadata(force: false)
+        async let storageTask: Void = refreshStorageSummary()
+        _ = await (metadataTask, storageTask)
+    }
+
     func refreshState() {
         systemStatus = inspector.inspectSystem()
-        wrapperInspection = inspector.inspectManagedWrapper()
-        detectedInstallerURL = inspector.detectInstallerInDownloads()
-        syncSettingsFromInspection()
-        if !isBusy {
-            syncStepsFromInspection()
+        runtimeInspection = runtimeManager.inspect()
+        gameRecord = Self.reconcileRecordWithDisk(gameRecord)
+        persistRecord()
+        Task {
+            await refreshStorageSummary()
         }
     }
 
-    func recheckDownloadsFolder() {
-        detectedInstallerURL = inspector.detectInstallerInDownloads()
+    func refreshMetadata(force: Bool = true) async {
+        isRefreshingMetadata = true
+        defer { isRefreshingMetadata = false }
+
+        if let refreshed = await hoYoPlayService.refresh(force: force) {
+            assets = refreshed
+            if let branch = refreshed.snapshot.branchInfo {
+                do {
+                    remoteBuild = try await sophonClient.fetchBuild(branch: branch)
+                } catch {
+                    appendLog(
+                        .warning,
+                        "Could not refresh Sophon build metadata: \(error.localizedDescription)"
+                    )
+                }
+            }
+        }
     }
 
-    func reportError(_ message: String) {
-        errorBanner = message
-        appendLog(.error, message)
+    func refreshStorageSummary() async {
+        let gameDir = gameRecord.installDirectoryURL
+        let runtimeDir = runtimeManager.runtimeRoot
+        let prefixDir = runtimeManager.prefixURL
+        let cacheDirs = [
+            LauncherConfiguration.cacheDirectoryURL(),
+            LauncherConfiguration.hoYoPlayCacheDirectoryURL(),
+        ]
+        let summary = await Task.detached(priority: .utility) {
+            StorageInspector.inspect(
+                gameDirectory: gameDir,
+                runtimeDirectory: runtimeDir,
+                prefixDirectory: prefixDir,
+                cacheDirectories: cacheDirs
+            )
+        }.value
+        storageSummary = summary
     }
 
     func prepareForTermination() {
@@ -311,194 +385,354 @@ final class LauncherViewModel {
         activeTask = nil
     }
 
-    func resetManagedInstallation() {
-        guard !isBusy && !isGameRunning else { return }
-        do {
-            try orchestrator.resetManagedInstallation(at: wrapperInspection.wrapperURL)
-            wrapperInspection = inspector.inspectManagedWrapper()
-            detectedInstallerURL = inspector.detectInstallerInDownloads()
-            errorBanner = nil
-            showWelcomeStepsDisclosure = false
-            syncSettingsFromInspection()
-            syncStepsFromInspection()
-            appendLog(.info, "Petit Mac installation and cache reset.")
-        } catch {
-            reportError(error.localizedDescription)
+    // MARK: - Primary Action Dispatch
+
+    func handlePrimaryAction() {
+        switch primaryAction {
+        case .unsupportedMacOS:
+            errorBanner = "macOS 14.6 or later is required to run Petit Mac."
+        case .installRosetta:
+            installRosetta()
+        case .running:
+            stopGame()
+        case .working:
+            break
+        case .installGame:
+            openInstallSheet()
+        case .resumeDownload:
+            startGameDownloadOrUpdate(
+                destination: gameRecord.installDirectoryURL,
+                voices: gameRecord.selectedVoices.isEmpty ? [.english] : gameRecord.selectedVoices,
+                isUpdate: false
+            )
+        case .setupRuntime:
+            activeSheet = .runtime
+        case .updateGame:
+            startGameDownloadOrUpdate(
+                destination: gameRecord.installDirectoryURL,
+                voices: gameRecord.selectedVoices.isEmpty ? [.english] : gameRecord.selectedVoices,
+                isUpdate: true
+            )
+        case .play:
+            launchGame()
         }
     }
 
-    func installPinnedEngineUpgrade() {
-        guard needsEngineUpgrade, !isBusy, !isGameRunning else { return }
-        let artifact = pinnedEngineArtifact
-        errorBanner = nil
-        isUpdatingEngine = true
-        updateProgress = 0
-        updateStatusText = "Updating engine to \(artifact.version)…"
-
-        let targetURL = wrapperInspection.wrapperURL
-        let orchestrator = self.orchestrator
-        let onLog = makeLogHandler()
-        let onProgress: @Sendable (Double, String) -> Void = { [weak self] progress, detail in
-            Task { @MainActor in
-                self?.updateProgress = progress
-                self?.updateStatusText = detail
-            }
-        }
-
-        activeTask = Task {
-            do {
-                let updated = try await orchestrator.updateEngine(
-                    to: artifact,
-                    in: targetURL,
-                    onProgress: onProgress,
-                    onLog: onLog
-                )
-                wrapperInspection = updated
-                isUpdatingEngine = false
-                updateStatusText = nil
-                syncStepsFromInspection()
-            } catch is CancellationError {
-                isUpdatingEngine = false
-                updateStatusText = nil
-                appendLog(.warning, "Engine update cancelled.")
-            } catch let error as DownloadError where error.isCancelled {
-                isUpdatingEngine = false
-                updateStatusText = nil
-                appendLog(.warning, "Engine update cancelled.")
-            } catch {
-                isUpdatingEngine = false
-                updateStatusText = nil
-                reportError(error.localizedDescription)
-            }
+    func openInstallSheet() {
+        draftInstallDirectory = gameRecord.installDirectoryURL
+        draftSelectedVoices = Set(
+            gameRecord.selectedVoices.isEmpty ? [.english] : gameRecord.selectedVoices
+        )
+        activeSheet = .install
+        if remoteBuild == nil {
+            Task { await refreshMetadata(force: true) }
         }
     }
 
-    func startAutomatedSetup() {
-        guard !isBusy && !isGameRunning else { return }
-        errorBanner = nil
-        isWorking = true
-
-        let targetURL = LauncherConfiguration.managedWrapperURL()
-        let callbacks = makeCallbacks()
-        let orchestrator = self.orchestrator
-
-        activeTask = Task {
-            do {
-                let result = try await orchestrator.prepareWrapper(
-                    at: targetURL,
-                    forceRebuild: false,
-                    callbacks: callbacks
-                )
-                wrapperInspection = result
-                detectedInstallerURL = inspector.detectInstallerInDownloads()
-                syncSettingsFromInspection()
-                isWorking = false
-
-                if !result.hasHoYoPlay, let installer = detectedInstallerURL {
-                    appendLog(
-                        .info,
-                        "Installer detected in Downloads: \(installer.lastPathComponent)"
-                    )
-                }
-            } catch is CancellationError {
-                appendLog(.warning, "Installation cancelled.")
-                isWorking = false
-                refreshState()
-            } catch let error as DownloadError where error.isCancelled {
-                appendLog(.warning, "Download cancelled.")
-                isWorking = false
-                refreshState()
-            } catch {
-                reportError(error.localizedDescription)
-                isWorking = false
-            }
-        }
-    }
+    // MARK: - Rosetta & Runtime Management
 
     func installRosetta() {
         guard !isBusy && !isGameRunning else { return }
         errorBanner = nil
-        isWorking = true
-        updateStep(
-            .systemCheck,
-            status: .inProgress(progress: 0.4, detail: "Installing Rosetta 2…")
+        activeOperation = .installingRosetta
+        runtimeProgress = RuntimeSetupProgress(
+            fractionCompleted: 0.35,
+            title: "Installing Rosetta 2",
+            detail: "Required once on Apple Silicon…"
         )
 
-        let orchestrator = self.orchestrator
+        let manager = runtimeManager
         let onLog = makeLogHandler()
+
         activeTask = Task {
             do {
-                try await orchestrator.installRosetta(onLog: onLog)
-                isWorking = false
+                try await manager.installRosetta(onLog: onLog)
+                activeOperation = nil
+                runtimeProgress = nil
                 refreshState()
+                appendLog(.info, "Rosetta 2 installed successfully.")
             } catch is CancellationError {
+                activeOperation = nil
+                runtimeProgress = nil
                 appendLog(.warning, "Rosetta 2 installation cancelled.")
-                isWorking = false
-                refreshState()
             } catch {
-                updateStep(.systemCheck, status: .failed(message: error.localizedDescription))
+                activeOperation = nil
+                runtimeProgress = nil
                 reportError(error.localizedDescription)
-                isWorking = false
             }
         }
     }
 
-    func runHoYoPlayInstaller(installerURL: URL) {
+    func setupOrUpdateRuntime() {
         guard !isBusy && !isGameRunning else { return }
-        guard installerURL.pathExtension.lowercased() == "exe",
-            ExecutableValidator.isValidWindowsExecutable(at: installerURL)
-        else {
-            reportError("Please provide a valid Windows HoYoPlay installer (.exe).")
+        errorBanner = nil
+        activeOperation = .settingUpRuntime
+        runtimeProgress = RuntimeSetupProgress(
+            fractionCompleted: 0.02,
+            title: "Preparing Runtime",
+            detail: "Checking Wine 11 + DXMT…"
+        )
+
+        let manager = runtimeManager
+        let includeShim = preferences.enableCompatibilityLayer
+        let retina = preferences.enableRetinaMode
+        let onLog = makeLogHandler()
+        let onRuntimeProgress = makeRuntimeProgressHandler()
+
+        activeTask = Task {
+            do {
+                let updated = try await manager.installOrRepairRuntime(
+                    includeSteamShim: includeShim,
+                    enableRetinaMode: retina,
+                    onProgress: onRuntimeProgress,
+                    onLog: onLog
+                )
+                runtimeInspection = updated
+                activeOperation = nil
+                runtimeProgress = nil
+                await refreshStorageSummary()
+            } catch is CancellationError {
+                activeOperation = nil
+                runtimeProgress = nil
+                appendLog(.warning, "Runtime setup cancelled.")
+                refreshState()
+            } catch let error as DownloadError where error.isCancelled {
+                activeOperation = nil
+                runtimeProgress = nil
+                appendLog(.warning, "Runtime download cancelled.")
+                refreshState()
+            } catch {
+                activeOperation = nil
+                runtimeProgress = nil
+                reportError(error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - Sophon Game Install, Update, Verify & Adopt
+
+    func startInstallFromSheet() {
+        let voices = VoiceLanguage.allCases.filter { draftSelectedVoices.contains($0) }
+        let effectiveVoices = voices.isEmpty ? [.english] : voices
+        let destination = draftInstallDirectory
+        activeSheet = nil
+        startGameDownloadOrUpdate(
+            destination: destination,
+            voices: effectiveVoices,
+            isUpdate: isGameInstalled
+        )
+    }
+
+    func startGameDownloadOrUpdate(
+        destination: URL,
+        voices: [VoiceLanguage],
+        isUpdate: Bool
+    ) {
+        guard !isBusy && !isGameRunning else { return }
+        errorBanner = nil
+        activeOperation = isUpdate ? .updatingGame : .installingGame
+        sophonProgress = SophonProgress(
+            phase: .fetchingMetadata,
+            completedBytes: 0,
+            totalBytes: 0
+        )
+
+        gameRecord.installDirectoryPath = destination.path
+        gameRecord.selectedVoices = voices
+        if !isUpdate {
+            gameRecord.status = .installing
+        }
+        persistRecord()
+
+        let hoYoPlay = hoYoPlayService
+        let client = sophonClient
+        let installer = sophonInstaller
+        let manager = runtimeManager
+        let shouldSetupRuntime = needsRuntimeSetup
+        let includeShim = preferences.enableCompatibilityLayer
+        let retina = preferences.enableRetinaMode
+        let onLog = makeLogHandler()
+        let onSophonProgress = makeSophonProgressHandler()
+        let onRuntimeProgress = makeRuntimeProgressHandler()
+
+        activeTask = Task {
+            do {
+                let build: SophonBuild
+                if let existing = remoteBuild {
+                    build = existing
+                } else {
+                    guard let branch = await hoYoPlay.fetchLatestBranchInfo() else {
+                        throw SophonError.invalidBuildResponse(
+                            "Could not reach HoYoPlay branch API."
+                        )
+                    }
+                    let fetched = try await client.fetchBuild(branch: branch)
+                    remoteBuild = fetched
+                    build = fetched
+                }
+
+                _ = try await installer.installOrRepair(
+                    build: build,
+                    voices: voices,
+                    to: destination,
+                    onProgress: onSophonProgress,
+                    onLog: onLog
+                )
+
+                gameRecord.installedVersion = build.tag
+                gameRecord.installedBuildID = build.buildID
+                gameRecord.status = .installed
+                persistRecord()
+
+                if shouldSetupRuntime {
+                    sophonProgress = nil
+                    activeOperation = .settingUpRuntime
+                    let updatedRuntime = try await manager.installOrRepairRuntime(
+                        includeSteamShim: includeShim,
+                        enableRetinaMode: retina,
+                        onProgress: onRuntimeProgress,
+                        onLog: onLog
+                    )
+                    runtimeInspection = updatedRuntime
+                }
+
+                activeOperation = nil
+                sophonProgress = nil
+                runtimeProgress = nil
+                await refreshStorageSummary()
+            } catch is CancellationError {
+                handleCancelledDownload()
+            } catch let error as DownloadError where error.isCancelled {
+                handleCancelledDownload()
+            } catch {
+                if gameRecord.status == .installing {
+                    gameRecord.status = .paused
+                    persistRecord()
+                }
+                activeOperation = nil
+                sophonProgress = nil
+                runtimeProgress = nil
+                reportError(error.localizedDescription)
+            }
+        }
+    }
+
+    func verifyAndRepairGame() {
+        guard isGameInstalled, !isBusy, !isGameRunning else { return }
+        errorBanner = nil
+        activeSheet = nil
+        activeOperation = .verifyingGame
+        sophonProgress = SophonProgress(
+            phase: .fetchingMetadata,
+            completedBytes: 0,
+            totalBytes: 0
+        )
+
+        let destination = gameRecord.installDirectoryURL
+        let voices = gameRecord.selectedVoices.isEmpty ? [.english] : gameRecord.selectedVoices
+        let hoYoPlay = hoYoPlayService
+        let client = sophonClient
+        let installer = sophonInstaller
+        let onLog = makeLogHandler()
+        let onSophonProgress = makeSophonProgressHandler()
+
+        activeTask = Task {
+            do {
+                let build: SophonBuild
+                if let existing = remoteBuild {
+                    build = existing
+                } else {
+                    guard let branch = await hoYoPlay.fetchLatestBranchInfo() else {
+                        throw SophonError.invalidBuildResponse(
+                            "Could not reach HoYoPlay branch API."
+                        )
+                    }
+                    let fetched = try await client.fetchBuild(branch: branch)
+                    remoteBuild = fetched
+                    build = fetched
+                }
+
+                let summary = try await installer.installOrRepair(
+                    build: build,
+                    voices: voices,
+                    to: destination,
+                    onProgress: onSophonProgress,
+                    onLog: onLog
+                )
+
+                gameRecord.installedVersion = build.tag
+                gameRecord.installedBuildID = build.buildID
+                gameRecord.status = .installed
+                persistRecord()
+                activeOperation = nil
+                sophonProgress = nil
+                appendLog(
+                    .info,
+                    "Verification complete: \(summary.verifiedFiles) intact, \(summary.repairedFiles) repaired."
+                )
+                await refreshStorageSummary()
+            } catch is CancellationError {
+                activeOperation = nil
+                sophonProgress = nil
+                appendLog(.warning, "Verification paused.")
+            } catch {
+                activeOperation = nil
+                sophonProgress = nil
+                reportError(error.localizedDescription)
+            }
+        }
+    }
+
+    func adoptExistingInstallation(at folderURL: URL) {
+        let exe = folderURL.appendingPathComponent("PetitPlanet.exe")
+        guard FileManager.default.fileExists(atPath: exe.path) else {
+            reportError("PetitPlanet.exe was not found in \"\(folderURL.lastPathComponent)\".")
             return
         }
-
-        errorBanner = nil
-        isWorking = true
-
-        let targetURL = wrapperInspection.wrapperURL
-        let callbacks = makeCallbacks()
-        let orchestrator = self.orchestrator
-
-        activeTask = Task {
-            do {
-                let result = try await orchestrator.runHoYoPlayInstaller(
-                    installerURL: installerURL,
-                    in: targetURL,
-                    callbacks: callbacks
-                )
-                wrapperInspection = result
-                syncSettingsFromInspection()
-                isWorking = false
-            } catch is CancellationError {
-                appendLog(.warning, "HoYoPlay installation cancelled.")
-                isWorking = false
-                refreshState()
-            } catch {
-                reportError(error.localizedDescription)
-                isWorking = false
-            }
-        }
+        gameRecord.installDirectoryPath = folderURL.path
+        gameRecord.installedVersion = remoteVersionTag ?? gameRecord.installedVersion ?? "1.0.0"
+        gameRecord.status = .installed
+        draftInstallDirectory = folderURL
+        persistRecord()
+        activeSheet = nil
+        appendLog(.info, "Adopted existing Petit Planet installation at \(folderURL.path).")
+        Task { await refreshStorageSummary() }
     }
 
+    func pauseOrCancelActiveOperation() {
+        activeTask?.cancel()
+        activeTask = nil
+    }
+
+    // MARK: - Launching & Stopping Petit Planet
+
     func launchGame() {
-        guard isReadyToPlay, !isGameRunning, !isBusy else { return }
+        guard isGameInstalled, !needsRuntimeSetup, !isBusy, !isGameRunning else { return }
         errorBanner = nil
         isGameRunning = true
 
-        let targetURL = wrapperInspection.wrapperURL
-        let orchestrator = self.orchestrator
+        let installDir = gameRecord.installDirectoryURL
+        let runtime = runtimeInspection
+        let prefs = preferences
+        let launcher = gameLauncher
         let onLog = makeLogHandler()
 
         gameTask = Task {
             do {
-                try await orchestrator.launchGame(at: targetURL, onLog: onLog)
+                let elapsed = try await launcher.launch(
+                    installDirectory: installDir,
+                    runtime: runtime,
+                    preferences: prefs,
+                    onLog: onLog
+                )
                 isGameRunning = false
                 gameTask = nil
-                appendLog(.info, "Session exited cleanly.")
+                recordPlaySession(seconds: elapsed)
+                appendLog(.info, "Petit Planet exited cleanly.")
             } catch is CancellationError {
                 isGameRunning = false
                 gameTask = nil
-                appendLog(.info, "Game session stopped.")
+                appendLog(.info, "Petit Planet session stopped.")
             } catch {
                 isGameRunning = false
                 gameTask = nil
@@ -509,52 +743,207 @@ final class LauncherViewModel {
 
     func stopGame() {
         guard isGameRunning else { return }
-        let targetURL = wrapperInspection.wrapperURL
-        let orchestrator = self.orchestrator
+        let runtime = runtimeInspection
+        let installDir = gameRecord.installDirectoryURL
+        let launcher = gameLauncher
         let onLog = makeLogHandler()
         gameTask?.cancel()
         gameTask = nil
+
         Task {
-            await orchestrator.stopGame(at: targetURL, onLog: onLog)
+            await launcher.stop(runtime: runtime, installDirectory: installDir, onLog: onLog)
             isGameRunning = false
         }
     }
 
-    func cancelCurrentTask() {
-        activeTask?.cancel()
-        activeTask = nil
-    }
+    // MARK: - Preferences
 
     func updateMetalHUD(_ enabled: Bool) {
-        guard !isBusy && !isGameRunning else { return }
-        enableMetalHUD = enabled
-        persistCurrentSettings(
-            logMessage: enabled
-                ? "Metal Performance HUD enabled."
-                : "Metal Performance HUD disabled."
-        )
+        guard !isGameRunning else { return }
+        preferences.enableMetalHUD = enabled
+        persistPreferences()
+        appendLog(
+            .info, enabled ? "Metal Performance HUD enabled." : "Metal Performance HUD disabled.")
     }
 
     func updateMSync(_ enabled: Bool) {
-        guard !isBusy && !isGameRunning else { return }
-        enableMSync = enabled
-        persistCurrentSettings(
-            logMessage: enabled ? "MSync enabled." : "MSync disabled."
+        guard !isGameRunning else { return }
+        preferences.enableMSync = enabled
+        persistPreferences()
+        appendLog(
+            .info, enabled ? "MSync synchronization enabled." : "ESync synchronization enabled.")
+    }
+
+    func updateRetinaMode(_ enabled: Bool) {
+        guard !isGameRunning else { return }
+        preferences.enableRetinaMode = enabled
+        persistPreferences()
+        if runtimeInspection.isPrefixInitialized {
+            try? WineRegistryManager.applyPrefixSettings(
+                enableRetinaMode: enabled,
+                windowsVersion: "win11",
+                toPrefix: runtimeInspection.prefixURL
+            )
+        }
+        appendLog(
+            .info, enabled ? "Retina resolution (HiDPI) enabled." : "Retina resolution disabled.")
+    }
+
+    func updateFrameRateLimit(_ limit: FrameRateLimit) {
+        guard !isGameRunning else { return }
+        preferences.frameRateLimit = limit
+        persistPreferences()
+        appendLog(
+            .info,
+            limit == .unlimited
+                ? "Frame rate limit disabled." : "Frame rate limit set to \(limit.rawValue) FPS."
         )
     }
 
-    func openHoYoPlayPortal() {
-        NSWorkspace.shared.open(orchestrator.configuration.hoyoPlayPortalURL)
+    func updateCompatibilityLayer(_ enabled: Bool) {
+        guard !isGameRunning else { return }
+        preferences.enableCompatibilityLayer = enabled
+        persistPreferences()
+        appendLog(
+            .info,
+            enabled
+                ? "Wine direct-launch compatibility enabled."
+                : "Wine direct-launch compatibility disabled."
+        )
     }
 
-    func revealWrapperInFinder() {
-        if wrapperInspection.exists {
-            NSWorkspace.shared.activateFileViewerSelecting([wrapperInspection.wrapperURL])
+    // MARK: - Storage & Cleanup
+
+    func clearCaches() {
+        guard !isBusy else { return }
+        let fileManager = FileManager.default
+        let targets = [
+            LauncherConfiguration.cacheDirectoryURL(),
+            LauncherConfiguration.hoYoPlayCacheDirectoryURL(),
+        ]
+        for target in targets where fileManager.fileExists(atPath: target.path) {
+            try? fileManager.removeItem(at: target)
+        }
+        assets = nil
+        appendLog(.info, "Cleared download and artwork caches.")
+        Task {
+            await refreshStorageSummary()
+            await refreshMetadata(force: true)
+        }
+    }
+
+    func resetWinePrefix() {
+        guard !isBusy && !isGameRunning else { return }
+        do {
+            try runtimeManager.resetPrefix()
+            runtimeInspection = runtimeManager.inspect()
+            appendLog(.info, "Wine prefix reset. Re-run runtime setup before launching.")
+            Task { await refreshStorageSummary() }
+        } catch {
+            reportError(error.localizedDescription)
+        }
+    }
+
+    func uninstallGame() {
+        guard !isBusy && !isGameRunning else { return }
+        let dir = gameRecord.installDirectoryURL
+        if FileManager.default.fileExists(atPath: dir.path) {
+            do {
+                try FileManager.default.removeItem(at: dir)
+            } catch {
+                reportError("Could not remove game folder: \(error.localizedDescription)")
+                return
+            }
+        }
+        gameRecord.status = .notInstalled
+        gameRecord.installedVersion = nil
+        gameRecord.installedBuildID = nil
+        persistRecord()
+        appendLog(.info, "Uninstalled Petit Planet game files.")
+        Task { await refreshStorageSummary() }
+    }
+
+    func resetEverything() {
+        guard !isBusy && !isGameRunning else { return }
+        uninstallGame()
+        do {
+            try runtimeManager.resetRuntime()
+            let cacheURL = LauncherConfiguration.hoYoPlayCacheDirectoryURL()
+            if FileManager.default.fileExists(atPath: cacheURL.path) {
+                try? FileManager.default.removeItem(at: cacheURL)
+            }
+            runtimeInspection = runtimeManager.inspect()
+            gameRecord.totalPlaySeconds = 0
+            gameRecord.lastPlayedAt = nil
+            persistRecord()
+            errorBanner = nil
+            appendLog(.info, "Reset Petit Mac installation, runtime, prefix, and caches.")
+            Task {
+                await refreshStorageSummary()
+                await refreshMetadata(force: true)
+            }
+        } catch {
+            reportError(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Finder & Browser Helpers
+
+    func chooseInstallDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose Folder"
+        panel.message = "Choose where Petit Planet will be installed."
+        panel.directoryURL = draftInstallDirectory.deletingLastPathComponent()
+        if panel.runModal() == .OK, let selected = panel.url {
+            let folder =
+                selected.lastPathComponent == "Petit Planet"
+                ? selected
+                : selected.appendingPathComponent("Petit Planet", isDirectory: true)
+            draftInstallDirectory = folder
+        }
+    }
+
+    func chooseExistingInstallationFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = false
+        panel.prompt = "Use Installation"
+        panel.message = "Select the folder containing PetitPlanet.exe."
+        if panel.runModal() == .OK, let selected = panel.url {
+            adoptExistingInstallation(at: selected)
+        }
+    }
+
+    func revealGameFolderInFinder() {
+        let dir = gameRecord.installDirectoryURL
+        if FileManager.default.fileExists(atPath: dir.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([dir])
         } else {
-            let parent = wrapperInspection.wrapperURL.deletingLastPathComponent()
+            let parent = dir.deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
             NSWorkspace.shared.open(parent)
         }
+    }
+
+    func revealRuntimeFolderInFinder() {
+        let dir = LauncherConfiguration.applicationSupportURL()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    func openExternalURL(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+
+    // MARK: - Logs & Errors
+
+    func reportError(_ message: String) {
+        errorBanner = message
+        appendLog(.error, message)
     }
 
     func clearLogs() {
@@ -570,19 +959,35 @@ final class LauncherViewModel {
         NSPasteboard.general.setString(content, forType: .string)
     }
 
-    private func persistCurrentSettings(logMessage: String) {
-        guard wrapperInspection.exists else { return }
-        do {
-            wrapperInspection = try orchestrator.updateWrapperSettings(
-                at: wrapperInspection.wrapperURL,
-                enableMetalHUD: enableMetalHUD,
-                enableMSync: enableMSync
-            )
-            appendLog(.info, logMessage)
-        } catch {
-            syncSettingsFromInspection()
-            reportError(error.localizedDescription)
+    // MARK: - Private Helpers
+
+    private func handleCancelledDownload() {
+        if gameRecord.status == .installing {
+            gameRecord.status = .paused
+            persistRecord()
+            appendLog(.warning, "Download paused — click Resume anytime to continue.")
+        } else {
+            appendLog(.warning, "Operation cancelled.")
         }
+        activeOperation = nil
+        sophonProgress = nil
+        runtimeProgress = nil
+        Task { await refreshStorageSummary() }
+    }
+
+    private func recordPlaySession(seconds: TimeInterval) {
+        guard seconds >= 5 else { return }
+        gameRecord.totalPlaySeconds += seconds
+        gameRecord.lastPlayedAt = Date()
+        persistRecord()
+    }
+
+    private func persistRecord() {
+        try? stateStore.saveRecord(gameRecord)
+    }
+
+    private func persistPreferences() {
+        try? stateStore.savePreferences(preferences)
     }
 
     private func makeLogHandler() -> @Sendable (LogEntry.Level, String) -> Void {
@@ -593,99 +998,44 @@ final class LauncherViewModel {
         }
     }
 
-    private func makeCallbacks() -> SetupCallbacks {
-        SetupCallbacks(
-            onStepUpdate: { [weak self] stepID, status in
-                Task { @MainActor in
-                    self?.updateStep(stepID, status: status)
-                }
-            },
-            onLog: makeLogHandler()
-        )
+    private func makeSophonProgressHandler() -> @Sendable (SophonProgress) -> Void {
+        { [weak self] progress in
+            Task { @MainActor in
+                self?.sophonProgress = progress
+            }
+        }
     }
 
-    private func updateStep(_ id: SetupStepID, status: StepStatus) {
-        guard let index = steps.firstIndex(where: { $0.id == id }) else { return }
-        steps[index].status = status
+    private func makeRuntimeProgressHandler() -> @Sendable (RuntimeSetupProgress) -> Void {
+        { [weak self] progress in
+            Task { @MainActor in
+                self?.runtimeProgress = progress
+            }
+        }
     }
 
     private func appendLog(_ level: LogEntry.Level, _ message: String) {
         logs.append(LogEntry(level: level, message: message))
-        if logs.count > 400 {
-            logs.removeFirst(logs.count - 400)
+        if logs.count > 500 {
+            logs.removeFirst(logs.count - 500)
         }
     }
 
-    private func syncSettingsFromInspection() {
-        if let settings = wrapperInspection.settings {
-            enableMetalHUD = settings.enableMetalHUD
-            enableMSync = settings.enableMSync
-        } else {
-            enableMetalHUD = false
-            enableMSync = true
+    private static func reconcileRecordWithDisk(_ record: GameInstallRecord) -> GameInstallRecord {
+        var reconciled = record
+        if reconciled.status == .installing {
+            reconciled.status = reconciled.hasExecutableOnDisk ? .installed : .paused
+        } else if reconciled.status == .installed && !reconciled.hasExecutableOnDisk {
+            reconciled.status = .notInstalled
         }
+        return reconciled
     }
 
-    private func syncStepsFromInspection() {
-        let archLabel = systemStatus.isAppleSilicon ? "Apple Silicon" : "Intel"
-        if systemStatus.isReady {
-            let rosettaLabel = systemStatus.isAppleSilicon ? " · Rosetta 2" : ""
-            updateStep(
-                .systemCheck,
-                status: .completed(
-                    detail: "macOS \(systemStatus.macOSVersion) · \(archLabel)\(rosettaLabel)"
-                )
-            )
-        } else if !systemStatus.isMacOSSupported {
-            updateStep(
-                .systemCheck,
-                status: .failed(
-                    message: "macOS 14.6+ required (detected: \(systemStatus.macOSVersion))"
-                )
-            )
-        } else {
-            updateStep(
-                .systemCheck,
-                status: .waitingForUser(detail: "Rosetta 2 required on Apple Silicon")
-            )
+    private static func abbreviatePath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path.hasPrefix(home) {
+            return "~" + path.dropFirst(home.count)
         }
-
-        if wrapperInspection.exists && wrapperInspection.wineVersion != nil {
-            updateStep(.downloadTemplate, status: .completed(detail: "Sikarugir container ready"))
-            updateStep(
-                .downloadEngine,
-                status: .completed(detail: shortWineVersionLabel + " · DXMT")
-            )
-            updateStep(
-                .assembleWrapper,
-                status: wrapperInspection.hasPrefix
-                    ? .completed(detail: "Windows environment ready")
-                    : .pending
-            )
-        } else {
-            updateStep(.downloadTemplate, status: .pending)
-            updateStep(.downloadEngine, status: .pending)
-            updateStep(.assembleWrapper, status: .pending)
-        }
-
-        updateStep(
-            .installVCRuntime,
-            status: wrapperInspection.hasVCRuntime
-                ? .completed(detail: "Visual C++ 2022 installed")
-                : .pending
-        )
-
-        if wrapperInspection.hasHoYoPlay {
-            updateStep(.installHoYoPlay, status: .completed(detail: "HoYoPlay ready"))
-        } else if wrapperInspection.exists && wrapperInspection.hasPrefix {
-            updateStep(
-                .installHoYoPlay,
-                status: .waitingForUser(
-                    detail: "Download or select the official HoYoPlay installer (.exe)"
-                )
-            )
-        } else {
-            updateStep(.installHoYoPlay, status: .pending)
-        }
+        return path
     }
 }

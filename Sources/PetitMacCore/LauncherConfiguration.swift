@@ -28,6 +28,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
     public let launcherExecutablePath: String
     public let enableMetalHUD: Bool
     public let enableMSync: Bool
+    public let enableRetinaMode: Bool
     public let templateArtifact: UpstreamArtifact
     public let engineArtifact: UpstreamArtifact
     public let winetricksArtifact: UpstreamArtifact
@@ -79,12 +80,24 @@ public struct LauncherConfiguration: Sendable, Equatable {
         sha256: "24d4ce89419fa883c466bf34a6ffd6229cd0cc862fca6a98182bc6ca550611a5"
     )
 
+    public static let pinnedSteamShim = UpstreamArtifact(
+        name: "steam-shim-proton-10.0-4.zip",
+        version: "proton-10.0-4",
+        url: URL(
+            string:
+                "https://github.com/deruta74/MacGacha/releases/download/steam-shim-proton-10.0-4/steam-shim-proton-10.0-4.zip"
+        )!,
+        expectedByteCount: 44_476,
+        sha256: "eddf914ec42e5386edac2ec6bd84fcb46c3dd2fb03e8b3008d5586bfacb3e8f4"
+    )
+
     public static let defaultConfiguration = LauncherConfiguration(
         wrapperName: "PetitPlanet.app",
         bundleIdentifier: "dev.petitmac.PetitPlanet",
         launcherExecutablePath: "/Program Files/HoYoPlay/launcher.exe",
         enableMetalHUD: false,
         enableMSync: true,
+        enableRetinaMode: true,
         templateArtifact: pinnedTemplate,
         engineArtifact: pinnedEngine,
         winetricksArtifact: pinnedWinetricks,
@@ -98,6 +111,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
         launcherExecutablePath: String,
         enableMetalHUD: Bool,
         enableMSync: Bool,
+        enableRetinaMode: Bool = true,
         templateArtifact: UpstreamArtifact = LauncherConfiguration.pinnedTemplate,
         engineArtifact: UpstreamArtifact = LauncherConfiguration.pinnedEngine,
         winetricksArtifact: UpstreamArtifact = LauncherConfiguration.pinnedWinetricks,
@@ -109,6 +123,7 @@ public struct LauncherConfiguration: Sendable, Equatable {
         self.launcherExecutablePath = launcherExecutablePath
         self.enableMetalHUD = enableMetalHUD
         self.enableMSync = enableMSync
+        self.enableRetinaMode = enableRetinaMode
         self.templateArtifact = templateArtifact
         self.engineArtifact = engineArtifact
         self.winetricksArtifact = winetricksArtifact
@@ -126,13 +141,49 @@ public struct LauncherConfiguration: Sendable, Equatable {
             .appendingPathComponent(wrapperName, isDirectory: true)
     }
 
-    public static func cacheDirectoryURL(
+    public static func applicationSupportURL(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> URL {
         homeDirectory
             .appendingPathComponent("Library", isDirectory: true)
             .appendingPathComponent("Application Support", isDirectory: true)
             .appendingPathComponent("PetitMac", isDirectory: true)
+    }
+
+    public static func runtimeDirectoryURL(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL {
+        applicationSupportURL(homeDirectory: homeDirectory)
+            .appendingPathComponent("Runtime", isDirectory: true)
+    }
+
+    public static func winePrefixURL(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL {
+        applicationSupportURL(homeDirectory: homeDirectory)
+            .appendingPathComponent("Prefix", isDirectory: true)
+    }
+
+    public static func hoYoPlayCacheDirectoryURL(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL {
+        applicationSupportURL(homeDirectory: homeDirectory)
+            .appendingPathComponent("Cache", isDirectory: true)
+            .appendingPathComponent("HoYoPlay", isDirectory: true)
+    }
+
+    public static func defaultGameInstallURL(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL {
+        homeDirectory
+            .appendingPathComponent("Games", isDirectory: true)
+            .appendingPathComponent("Petit Planet", isDirectory: true)
+    }
+
+    public static func cacheDirectoryURL(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL {
+        applicationSupportURL(homeDirectory: homeDirectory)
             .appendingPathComponent("Downloads", isDirectory: true)
     }
 }

@@ -84,7 +84,13 @@ public struct WrapperInspector: WrapperInspecting {
 
         let hasPrefix = fileManager.fileExists(atPath: paths.systemRegistryURL.path)
         let hasVCRuntime = Self.hasNativeVCRuntime(at: paths.vcRuntimeDLLURL)
-        let settings = try? WrapperPlistManager.readSettings(wrapperURL: wrapperURL)
+        var settings = try? WrapperPlistManager.readSettings(wrapperURL: wrapperURL)
+        if var resolvedSettings = settings,
+            let retinaMode = WineRegistryManager.readRetinaMode(wrapperURL: wrapperURL)
+        {
+            resolvedSettings.enableRetinaMode = retinaMode
+            settings = resolvedSettings
+        }
         let detectedLauncherPath = detectHoYoPlayLauncherPath(
             paths: paths,
             configuredProgramPath: settings?.programPath

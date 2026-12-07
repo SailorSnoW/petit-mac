@@ -2,18 +2,21 @@
 
 **If you encounter any issue or would like to request a new feature, please [open an issue](../../issues).**
 
-Unofficial, open-source native macOS launcher to install and play **Petit Planet** on Apple Silicon Macs without using the Terminal.
+Unofficial, open-source native macOS launcher to download, verify, update, and play **Petit Planet** directly on Apple Silicon Macs without using the Terminal.
 
-> **Disclaimer**: Unofficial community project — not affiliated with HoYoverse / Cognosphere. No game files, proprietary installers, or Apple binaries (`D3DMetal`) are hosted or redistributed here.
+> **Disclaimer**: Unofficial community project — not affiliated with HoYoverse / Cognosphere or Apple Inc. No game files, proprietary installers, HoYoverse artwork, or Apple binaries (`D3DMetal`) are hosted or redistributed here. All artwork, announcements, and game files are fetched directly at runtime from HoYoverse's official public servers.
 
-## Preview
+## Features
 
-![Petit Mac preview showing Guided Setup, Automated Install, and Ready to Play screens](./docs/preview.png)
+- **Native Sophon Game Delivery**: Installs, updates, verifies, and repairs **Petit Planet** directly from HoYoverse's official Sophon CDN with selectable voice packs (English, Japanese, Chinese, Korean), pause/resume, and MD5 integrity checks.
+- **Direct Launch with Wine 11 + DXMT**: Manages a self-contained **Wine 11 + DXMT** (`MSync`) runtime and isolated Windows 11 prefix (SHA-256 verified downloads), launching `PetitPlanet.exe` directly with one click and tracking play time.
+- **Live Petit Planet Launcher HUD**: Full-bleed widescreen artwork, Version Highlights, live announcements/events, and social links fetched at runtime from the official HoYoPlay public API (cached locally with an offline celestial starfield fallback).
+- **Per-Game Controls & Storage Tools**: Frame rate limit (`Off / 30 / 60 / 90 / 120`), Metal Performance HUD, Retina Mode (HiDPI), MSync/ESync toggle, adopt existing installation, disk usage breakdown, cache cleanup, and live diagnostics logs.
 
 ## Requirements & Stack
 
 - **macOS 14.6+** on Apple Silicon (Rosetta 2 guided setup)
-- **Swift 6 + SwiftUI** orchestrating official **Sikarugir** releases (Wine 11 + **DXMT** + **MSync**, unmodified **HoYoPlay**)
+- **Swift 6 + SwiftUI** with native Liquid Glass (`macOS 26+`) and frosted material fallback (`macOS 14–15`)
 - **Dev shell**: Nix Flake + `direnv` + Xcode toolchain (`swift`, `swift format`)
 
 ## Quick Start
@@ -36,4 +39,4 @@ See [AGENTS.md](./AGENTS.md) for contributor, legal, and commit conventions, and
 
 ## License
 
-**GNU GPL v3.0 or later** ([LICENSE](./LICENSE)), compatible with Wine (`LGPL-2.1`), DXMT (`LGPL-2.1+`), and Sikarugir (`LGPL-2.1`). _Petit Planet_ and _HoYoPlay_ are the property of HoYoverse / Cognosphere.
+**GNU GPL v3.0 or later** ([LICENSE](./LICENSE)), compatible with Wine/Sikarugir (`LGPL-2.1`), DXMT (`LGPL-2.1+`), Zstandard (`BSD-3-Clause` / `GPL-2.0`), and Proton's launcher shim (`BSD-3-Clause`). _Petit Planet_ and _HoYoPlay_ are the property of HoYoverse / Cognosphere.

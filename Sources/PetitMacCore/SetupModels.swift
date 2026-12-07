@@ -103,19 +103,22 @@ public struct WrapperSettings: Sendable, Equatable {
     public var programPath: String
     public var enableMetalHUD: Bool
     public var enableMSync: Bool
+    public var enableRetinaMode: Bool
 
     public init(
         bundleName: String = "PetitPlanet",
         bundleIdentifier: String = "dev.petitmac.PetitPlanet",
         programPath: String = "/Program Files/HoYoPlay/launcher.exe",
         enableMetalHUD: Bool = false,
-        enableMSync: Bool = true
+        enableMSync: Bool = true,
+        enableRetinaMode: Bool = true
     ) {
         self.bundleName = bundleName
         self.bundleIdentifier = bundleIdentifier
         self.programPath = programPath
         self.enableMetalHUD = enableMetalHUD
         self.enableMSync = enableMSync
+        self.enableRetinaMode = enableRetinaMode
     }
 }
 

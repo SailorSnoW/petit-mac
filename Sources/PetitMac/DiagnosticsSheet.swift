@@ -1,7 +1,7 @@
 import PetitMacCore
 import SwiftUI
 
-struct LogsSheetView: View {
+struct DiagnosticsSheet: View {
     private enum LogFilter: String, CaseIterable {
         case all = "All"
         case issues = "Issues"
@@ -26,11 +26,13 @@ struct LogsSheetView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             HStack(spacing: 10) {
-                Label("Activity Logs", systemImage: "terminal")
+                Label("Diagnostics & Activity Logs", systemImage: "stethoscope")
                     .font(.system(.headline, design: .rounded, weight: .bold))
                     .foregroundStyle(PetitStyle.inkPrimary)
+
+                Spacer()
 
                 Picker("Log Filter", selection: $filter) {
                     Text("All (\(viewModel.logs.count))").tag(LogFilter.all)
@@ -40,19 +42,18 @@ struct LogsSheetView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 170)
 
-                Spacer()
-
                 Button {
                     viewModel.copyLogsToPasteboard()
                     didCopy = true
                     Task {
-                        try? await Task.sleep(for: .seconds(1.6))
+                        try? await Task.sleep(for: .seconds(1.5))
                         didCopy = false
                     }
                 } label: {
                     Label(
                         didCopy ? "Copied" : "Copy",
-                        systemImage: didCopy ? "checkmark" : "doc.on.doc")
+                        systemImage: didCopy ? "checkmark" : "doc.on.doc"
+                    )
                 }
                 .adaptiveGlassButton()
                 .disabled(viewModel.logs.isEmpty)
@@ -63,15 +64,51 @@ struct LogsSheetView: View {
                 .adaptiveGlassButton()
                 .disabled(viewModel.logs.isEmpty)
 
-                Button("Done") {
+                Button {
                     dismiss()
+                } label: {
+                    Text("Done")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(PetitStyle.ctaInk)
+                        .padding(.horizontal, 8)
                 }
                 .adaptiveGlassProminentButton()
                 .tint(PetitStyle.starGold)
-                .foregroundStyle(PetitStyle.ctaInk)
                 .keyboardShortcut(.cancelAction)
             }
 
+            // Environment Summary Strip
+            HStack(spacing: 14) {
+                envChip(
+                    label: "macOS",
+                    value: viewModel.systemStatus.macOSVersion
+                )
+                envChip(
+                    label: "Arch",
+                    value: viewModel.systemStatus.isAppleSilicon
+                        ? (viewModel.systemStatus.isRosettaInstalled
+                            ? "Apple Silicon · Rosetta 2" : "Apple Silicon (No Rosetta)")
+                        : "Intel"
+                )
+                envChip(
+                    label: "Runtime",
+                    value: viewModel.runtimeInspection.isWineInstalled
+                        ? viewModel.runtimeSummaryText : "Not installed"
+                )
+                envChip(
+                    label: "Game",
+                    value: viewModel.installedVersionBadge ?? "Not installed"
+                )
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(PetitStyle.surfaceWell)
+            )
+
+            // Log Stream
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 5) {
@@ -83,13 +120,13 @@ struct LogsSheetView: View {
                                 Text(
                                     filter == .issues
                                         ? "No warnings or errors recorded."
-                                        : "Activity logs will appear here during setup or gameplay."
+                                        : "Activity logs will appear here during downloads, runtime setup, or gameplay."
                                 )
                                 .font(.caption)
                                 .foregroundStyle(PetitStyle.inkSecondary)
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 60)
+                            .padding(.vertical, 64)
                         } else {
                             ForEach(filteredLogs) { entry in
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -105,7 +142,9 @@ struct LogsSheetView: View {
                                         .background(
                                             color(for: entry.level).opacity(0.15),
                                             in: RoundedRectangle(
-                                                cornerRadius: 4, style: .continuous)
+                                                cornerRadius: 4,
+                                                style: .continuous
+                                            )
                                         )
 
                                     Text(entry.message)
@@ -136,10 +175,21 @@ struct LogsSheetView: View {
                 }
             }
         }
-        .padding(18)
-        .frame(minWidth: 580, minHeight: 380)
+        .padding(20)
+        .frame(minWidth: 660, minHeight: 440)
         .background(PetitStyle.canvas)
         .preferredColorScheme(.dark)
+    }
+
+    private func envChip(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label.uppercased())
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(PetitStyle.inkMuted)
+            Text(value)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(PetitStyle.inkPrimary)
+        }
     }
 
     private func levelTag(for level: LogEntry.Level) -> String {

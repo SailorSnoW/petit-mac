@@ -30,8 +30,33 @@ public protocol CommandRunning: Sendable {
         executableURL: URL,
         arguments: [String],
         currentDirectoryURL: URL?,
+        environment: [String: String]?,
         onOutputLine: (@Sendable (String) -> Void)?
     ) async throws -> CommandResult
+
+    func run(
+        executableURL: URL,
+        arguments: [String],
+        currentDirectoryURL: URL?,
+        onOutputLine: (@Sendable (String) -> Void)?
+    ) async throws -> CommandResult
+}
+
+extension CommandRunning {
+    public func run(
+        executableURL: URL,
+        arguments: [String],
+        currentDirectoryURL: URL?,
+        environment: [String: String]?,
+        onOutputLine: (@Sendable (String) -> Void)?
+    ) async throws -> CommandResult {
+        try await run(
+            executableURL: executableURL,
+            arguments: arguments,
+            currentDirectoryURL: currentDirectoryURL,
+            onOutputLine: onOutputLine
+        )
+    }
 }
 
 public struct ProcessCommandRunner: CommandRunning {
@@ -47,12 +72,35 @@ public struct ProcessCommandRunner: CommandRunning {
         currentDirectoryURL: URL? = nil,
         onOutputLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> CommandResult {
+        try await run(
+            executableURL: executableURL,
+            arguments: arguments,
+            currentDirectoryURL: currentDirectoryURL,
+            environment: nil,
+            onOutputLine: onOutputLine
+        )
+    }
+
+    public func run(
+        executableURL: URL,
+        arguments: [String],
+        currentDirectoryURL: URL? = nil,
+        environment: [String: String]? = nil,
+        onOutputLine: (@Sendable (String) -> Void)? = nil
+    ) async throws -> CommandResult {
         try Task.checkCancellation()
 
         let process = Process()
         process.executableURL = executableURL
         process.arguments = arguments
         process.currentDirectoryURL = currentDirectoryURL
+        if let environment {
+            var merged = ProcessInfo.processInfo.environment
+            for (key, value) in environment {
+                merged[key] = value
+            }
+            process.environment = merged
+        }
 
         let pipe = Pipe()
         process.standardOutput = pipe

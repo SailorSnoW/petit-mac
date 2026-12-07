@@ -32,36 +32,48 @@ struct PetitMacApp: App {
                     NSApp.setActivationPolicy(.regular)
                     if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
                         window.isMovableByWindowBackground = true
+                        window.titlebarAppearsTransparent = true
                     }
                 }
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 580, height: 580)
+        .defaultSize(width: 1080, height: 640)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("Options…") {
+                Button("Game Settings…") {
                     focusMainWindow()
-                    viewModel.isSettingsPopoverPresented.toggle()
+                    viewModel.activeSheet = .settings
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
 
             CommandGroup(after: .appInfo) {
                 Divider()
-                Button("Activity Logs…") {
+                Button("Runtime & Wine…") {
                     focusMainWindow()
-                    viewModel.isLogsSheetPresented = true
+                    viewModel.activeSheet = .runtime
+                }
+
+                Button("Storage & Files…") {
+                    focusMainWindow()
+                    viewModel.activeSheet = .storage
+                }
+
+                Button("Diagnostics & Logs…") {
+                    focusMainWindow()
+                    viewModel.activeSheet = .diagnostics
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
 
                 Button("Reveal Game Folder in Finder") {
-                    viewModel.revealWrapperInFinder()
+                    viewModel.revealGameFolderInFinder()
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
 
-                Button("Refresh Status") {
+                Button("Refresh Updates & News") {
                     viewModel.refreshState()
+                    Task { await viewModel.refreshMetadata(force: true) }
                 }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(viewModel.isBusy)
@@ -74,12 +86,20 @@ struct PetitMacApp: App {
                     }
                     .keyboardShortcut(".", modifiers: .command)
                 } else {
-                    Button("Launch Petit Planet") {
+                    Button("Play Petit Planet") {
                         viewModel.launchGame()
                     }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!viewModel.isReadyToPlay || viewModel.isBusy)
+                    .disabled(viewModel.primaryAction != .play)
                 }
+
+                Divider()
+
+                Button("Verify & Repair Files") {
+                    focusMainWindow()
+                    viewModel.verifyAndRepairGame()
+                }
+                .disabled(!viewModel.isGameInstalled || viewModel.isBusy || viewModel.isGameRunning)
             }
         }
 

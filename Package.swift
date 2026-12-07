@@ -18,7 +18,17 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "PetitMacCore"
+            name: "CZstd",
+            path: "Sources/CZstd",
+            exclude: ["LICENSE"],
+            publicHeadersPath: "include",
+            cSettings: [
+                .define("ZSTD_DISABLE_ASM", to: "1")
+            ]
+        ),
+        .target(
+            name: "PetitMacCore",
+            dependencies: ["CZstd"]
         ),
         .executableTarget(
             name: "PetitMac",

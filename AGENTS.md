@@ -1,13 +1,13 @@
 # AGENTS.md
 
-Instructions for AI coding agents working on **Petit Mac** — an unofficial, open-source native macOS launcher (**Swift 6 + SwiftUI**, macOS 14.6+, Apple Silicon) for **Petit Planet** using upstream **Sikarugir** Wine 11 + **DXMT** (`MSync`) and the official **HoYoPlay** client.
+Instructions for AI coding agents working on **Petit Mac** — an unofficial, open-source native macOS launcher (**Swift 6 + SwiftUI**, macOS 14.6+, Apple Silicon) for **Petit Planet** using native **Sophon** game delivery, **Wine 11 + DXMT** (`MSync`), and live **HoYoPlay** public API artwork & news.
 
 ## Legal & Compliance (Strict)
 
 - **Zero proprietary redistribution**: never commit, host, mirror, or bundle HoYoverse/Cognosphere installers, game files, `.ipa` files, icons/artwork, Apple `D3DMetal`/`libd3dshared.dylib`, or Microsoft `vc_redist.x64.exe`. Fetch at runtime from official URLs.
-- **Zero patching**: never patch, inject DLLs into, or bypass `HoYoKProtect` or the Windows client.
-- **Open-source compliance**: project is **GPL-3.0-or-later** (`LICENSE`), compatible with Wine/Sikarugir (`LGPL-2.1`) and DXMT (`LGPL-2.1+`). Prefer runtime downloads with SHA-256 verification; if bundling any LGPL binary, include license notices and corresponding source links.
-- **Unofficial branding**: keep the non-affiliation notice (*"Unofficial community tool — not affiliated with HoYoverse / Cognosphere"*) and original visual assets only.
+- **No binary patching**: never modify `PetitPlanet.exe` or inject DLLs into the game process. Runtime Wine compatibility steps (optional Proton `steam64.exe` launcher shim and temporarily hiding `vulkan-1.dll` during launch for the login captcha WebView) must remain non-destructive, reversible, and toggleable.
+- **Open-source compliance**: project is **GPL-3.0-or-later** (`LICENSE`), compatible with Wine/Sikarugir (`LGPL-2.1`), DXMT (`LGPL-2.1+`), Zstandard (`BSD-3-Clause` / `GPL-2.0`), and Proton's `steam64.exe` shim (`BSD-3-Clause`). Prefer runtime downloads with SHA-256 verification; if bundling any open-source source/binary, include license notices.
+- **Unofficial branding**: keep the non-affiliation notice (*"Unofficial community launcher — not affiliated with HoYoverse / Cognosphere"*) and original visual assets only.
 
 ## Environment & Tooling
 
@@ -23,8 +23,9 @@ Instructions for AI coding agents working on **Petit Mac** — an unofficial, op
 ## Architecture & Conventions
 
 - **Targets**:
-  - `Sources/PetitMacCore/`: orchestration, downloads, SHA-256 verification, wrapper/plist management, protocol-abstracted process runner.
-  - `Sources/PetitMac/`: SwiftUI views, view model, macOS lifecycle.
+  - `Sources/CZstd/`: self-contained official Facebook Zstandard v1.5.7 single-file decompressor for Sophon manifests and chunks.
+  - `Sources/PetitMacCore/`: HoYoPlay public API service, native Sophon chunk downloader/verifier, Wine 11 + DXMT runtime manager, direct `PetitPlanet.exe` launcher, storage inspector, SHA-256 verification, protocol-abstracted process runner.
+  - `Sources/PetitMac/`: SwiftUI floating glass HUD, full-bleed artwork backdrop, modal sheets, view model, macOS lifecycle.
   - `Tests/PetitMacCoreTests/`: **Swift Testing** (`import Testing`, `@Test`).
 - **Safety**: Swift 6 strict concurrency; verify downloaded archives with SHA-256 before extraction; pass `Process` arguments as arrays (never shell-interpolate paths/URLs); keep changes modular and testable.
 

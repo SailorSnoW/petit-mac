@@ -308,7 +308,6 @@ extension View {
             let glass = makeGlass(tint: tint)
             self
                 .glassEffect(glass, in: shape)
-                .overlay(shape.strokeBorder(specularStroke, lineWidth: 1))
         } else {
             self
                 .background {
@@ -334,7 +333,6 @@ extension View {
             let glass = makeGlass(tint: tint)
             self
                 .glassEffect(glass, in: Capsule())
-                .overlay(Capsule().strokeBorder(borderColor, lineWidth: 1))
         } else {
             self
                 .background {

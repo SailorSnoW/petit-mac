@@ -14,7 +14,7 @@ struct MenuBarStatusView: View {
                     Text("Petit Mac")
                         .font(.system(.headline, design: .rounded, weight: .bold))
                         .foregroundStyle(PetitStyle.inkPrimary)
-                    Text(viewModel.headlineStatus)
+                    Text(viewModel.statusPresentation.label)
                         .font(.caption)
                         .foregroundStyle(PetitStyle.inkSecondary)
                         .lineLimit(1)
@@ -23,7 +23,7 @@ struct MenuBarStatusView: View {
                 Spacer()
 
                 if viewModel.isBusy {
-                    Text(viewModel.overallPercentText)
+                    Text("\(Int((viewModel.currentProgressFraction * 100).rounded()))%")
                         .font(.caption.monospacedDigit().weight(.bold))
                         .foregroundStyle(PetitStyle.starGold)
                 } else {
@@ -34,7 +34,7 @@ struct MenuBarStatusView: View {
             }
 
             if viewModel.isBusy {
-                ProgressView(value: viewModel.overallProgress)
+                ProgressView(value: viewModel.currentProgressFraction)
                     .tint(PetitStyle.starGold)
             }
 
@@ -51,11 +51,11 @@ struct MenuBarStatusView: View {
                     }
                     .adaptiveGlassProminentButton()
                     .tint(PetitStyle.coral)
-                } else if viewModel.isReadyToPlay {
+                } else if viewModel.primaryAction == .play {
                     Button {
                         viewModel.launchGame()
                     } label: {
-                        Label("Launch", systemImage: "play.fill")
+                        Label("Play", systemImage: "play.fill")
                             .foregroundStyle(PetitStyle.ctaInk)
                             .frame(maxWidth: .infinity)
                     }
@@ -65,21 +65,13 @@ struct MenuBarStatusView: View {
                 } else {
                     Button {
                         openMainWindow()
-                        if !viewModel.needsRosettaInstall && viewModel.systemStatus.isMacOSSupported
-                        {
-                            viewModel.startAutomatedSetup()
-                        }
                     } label: {
-                        Label(
-                            viewModel.needsRosettaInstall ? "Open Setup" : "Set Up",
-                            systemImage: "arrow.down.circle.fill"
-                        )
-                        .foregroundStyle(PetitStyle.ctaInk)
-                        .frame(maxWidth: .infinity)
+                        Label("Open Launcher", systemImage: "sparkles")
+                            .foregroundStyle(PetitStyle.ctaInk)
+                            .frame(maxWidth: .infinity)
                     }
                     .adaptiveGlassProminentButton()
                     .tint(PetitStyle.starGold)
-                    .disabled(viewModel.isBusy)
                 }
 
                 Button {
@@ -92,25 +84,18 @@ struct MenuBarStatusView: View {
                 .accessibilityLabel("Open Petit Mac Window")
             }
 
-            if viewModel.wrapperInspection.exists {
-                Toggle(
-                    "FPS Overlay (Metal HUD)",
-                    isOn: Binding(
-                        get: { viewModel.enableMetalHUD },
-                        set: { viewModel.updateMetalHUD($0) }
-                    )
+            Toggle(
+                "FPS Overlay (Metal HUD)",
+                isOn: Binding(
+                    get: { viewModel.preferences.enableMetalHUD },
+                    set: { viewModel.updateMetalHUD($0) }
                 )
-                .font(.caption)
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .tint(PetitStyle.starGold)
-                .disabled(viewModel.isBusy || viewModel.isGameRunning)
-                .help(
-                    viewModel.isGameRunning
-                        ? "Close the game to change performance options."
-                        : "Show live frame rate and GPU stats while playing."
-                )
-            }
+            )
+            .font(.caption)
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .tint(PetitStyle.starGold)
+            .disabled(viewModel.isGameRunning)
 
             Divider()
                 .overlay(PetitStyle.border.opacity(0.45))
@@ -118,9 +103,9 @@ struct MenuBarStatusView: View {
             HStack {
                 Button {
                     openMainWindow()
-                    viewModel.isLogsSheetPresented = true
+                    viewModel.activeSheet = .diagnostics
                 } label: {
-                    Label("Activity Logs", systemImage: "terminal")
+                    Label("Diagnostics", systemImage: "stethoscope")
                         .font(.caption)
                 }
                 .buttonStyle(.plain)
