@@ -1,0 +1,271 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing git tag to release (leave empty for an unsigned dry-run build)"
+        required: false
+        type: string
+      draft:
+        description: "Publish GitHub Release as a draft"
+        required: false
+        default: false
+        type: boolean
+      allow_unsigned:
+        description: "Allow unsigned build when Apple Developer secrets are not configured (workflow_dispatch only)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, Sign, Notarize & Release
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+            PUBLISH_RELEASE="true"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            RELEASE_TAG="${{ inputs.tag }}"
+            PUBLISH_RELEASE="true"
+          else
+            RELEASE_TAG=""
+            PUBLISH_RELEASE="false"
+          fi
+
+          if [[ -n "${RELEASE_TAG}" ]]; then
+            APP_VERSION="${RELEASE_TAG#v}"
+          else
+            APP_VERSION="0.0.0-dev.${GITHUB_SHA::7}"
+          fi
+
+          IS_PRERELEASE="false"
+          if [[ "${RELEASE_TAG}" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
+
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "publish_release=${PUBLISH_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+          echo "Release tag: ${RELEASE_TAG:-<dry-run>}"
+          echo "App version: ${APP_VERSION}"
+          echo "Publish release: ${PUBLISH_RELEASE}"
+          echo "Pre-release: ${IS_PRERELEASE}"
+
+      - name: Verify Swift formatting and run unit tests
+        run: |
+          swift --version
+          swift format lint --strict --recursive Sources Tests Package.swift
+          swift test
+
+      - name: Install release tools
+        run: brew install create-dmg cocogitto
+
+      - name: Configure Apple Developer signing and notarization
+        id: signing
+        shell: bash
+        env:
+          CERT_P12_B64: ${{ secrets.APPLE_DEVELOPER_CERTIFICATE_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_CERTIFICATE_PASSWORD }}
+          EXPLICIT_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY }}
+          ASC_KEY_P8_B64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          PUBLISH_RELEASE: ${{ steps.meta.outputs.publish_release }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned || false }}
+        run: |
+          set -euo pipefail
+
+          HAS_CERT="false"
+          if [[ -n "${CERT_P12_B64}" && -n "${CERT_PASSWORD}" ]]; then
+            HAS_CERT="true"
+          fi
+
+          HAS_NOTARY="false"
+          if [[ -n "${ASC_KEY_P8_B64}" && -n "${ASC_KEY_ID}" && -n "${ASC_ISSUER_ID}" ]]; then
+            HAS_NOTARY="true"
+          fi
+
+          if [[ "${PUBLISH_RELEASE}" == "true" && "${ALLOW_UNSIGNED}" != "true" ]]; then
+            if [[ "${HAS_CERT}" != "true" || "${HAS_NOTARY}" != "true" ]]; then
+              echo "::error::Missing Apple signing or notarization secrets. Configure APPLE_DEVELOPER_CERTIFICATE_P12_BASE64, APPLE_DEVELOPER_CERTIFICATE_PASSWORD, APP_STORE_CONNECT_API_KEY_P8_BASE64, APP_STORE_CONNECT_API_KEY_ID, and APP_STORE_CONNECT_API_ISSUER_ID (see docs/RELEASING.md)."
+              exit 1
+            fi
+          fi
+
+          if [[ "${HAS_CERT}" == "true" ]]; then
+            KEYCHAIN_PATH="${RUNNER_TEMP}/petitmac-signing.keychain-db"
+            KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+            CERT_PATH="${RUNNER_TEMP}/developer-id.p12"
+
+            echo "::add-mask::${KEYCHAIN_PASSWORD}"
+            printf '%s' "${CERT_P12_B64}" | base64 --decode > "${CERT_PATH}"
+            chmod 600 "${CERT_PATH}"
+
+            security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+            security import "${CERT_PATH}" \
+              -P "${CERT_PASSWORD}" \
+              -A -t cert -f pkcs12 \
+              -k "${KEYCHAIN_PATH}"
+            security set-key-partition-list \
+              -S apple-tool:,apple: \
+              -k "${KEYCHAIN_PASSWORD}" \
+              "${KEYCHAIN_PATH}"
+
+            EXISTING_KEYCHAINS=()
+            while IFS= read -r line; do
+              cleaned="$(printf '%s' "$line" | sed -E 's/^[[:space:]]*"//; s/"[[:space:]]*$//')"
+              if [[ -n "${cleaned}" ]]; then
+                EXISTING_KEYCHAINS+=("${cleaned}")
+              fi
+            done < <(security list-keychains -d user)
+            security list-keychains -d user -s "${KEYCHAIN_PATH}" "${EXISTING_KEYCHAINS[@]}"
+
+            if [[ -n "${EXPLICIT_IDENTITY}" ]]; then
+              IDENTITY="${EXPLICIT_IDENTITY}"
+            else
+              IDENTITY="$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" \
+                | grep "Developer ID Application" \
+                | head -n 1 \
+                | sed -E 's/.*"([^"]+)".*/\1/')"
+            fi
+
+            if [[ -z "${IDENTITY}" ]]; then
+              echo "::error::No 'Developer ID Application' identity found in the imported certificate."
+              exit 1
+            fi
+
+            echo "codesign_identity=${IDENTITY}" >> "$GITHUB_OUTPUT"
+            echo "keychain_path=${KEYCHAIN_PATH}" >> "$GITHUB_OUTPUT"
+            echo "Imported Developer ID signing identity successfully."
+          else
+            echo "codesign_identity=-" >> "$GITHUB_OUTPUT"
+            echo "keychain_path=" >> "$GITHUB_OUTPUT"
+            echo "Running unsigned ad-hoc build."
+          fi
+
+          if [[ "${HAS_NOTARY}" == "true" ]]; then
+            ASC_KEY_PATH="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
+            printf '%s' "${ASC_KEY_P8_B64}" | base64 --decode > "${ASC_KEY_PATH}"
+            chmod 600 "${ASC_KEY_PATH}"
+            echo "notarize=1" >> "$GITHUB_OUTPUT"
+            echo "asc_key_path=${ASC_KEY_PATH}" >> "$GITHUB_OUTPUT"
+            echo "Configured App Store Connect API key for notarization."
+          else
+            echo "notarize=0" >> "$GITHUB_OUTPUT"
+            echo "asc_key_path=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build, sign, notarize, and package release artifacts
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          CODESIGN_IDENTITY: ${{ steps.signing.outputs.codesign_identity }}
+          KEYCHAIN_PATH: ${{ steps.signing.outputs.keychain_path }}
+          APPLE_NOTARIZE: ${{ steps.signing.outputs.notarize }}
+          APP_STORE_CONNECT_API_KEY_PATH: ${{ steps.signing.outputs.asc_key_path }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+        run: sh scripts/package-release.sh
+
+      - name: Generate release notes
+        if: steps.meta.outputs.publish_release == 'true'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="${RUNNER_TEMP}/RELEASE_NOTES.md"
+
+          if ! cog changelog --at "${RELEASE_TAG}" > "${NOTES_FILE}" || [[ ! -s "${NOTES_FILE}" ]]; then
+            echo "Release ${RELEASE_TAG}" > "${NOTES_FILE}"
+          fi
+
+          {
+            echo ""
+            echo "### Verification"
+            echo ""
+            echo "Verify the downloaded archive against \`SHA256SUMS.txt\`:"
+            echo ""
+            echo '```sh'
+            echo "shasum -a 256 -c SHA256SUMS.txt --ignore-missing"
+            echo '```'
+            echo ""
+            echo "> Unofficial community tool — not affiliated with HoYoverse / Cognosphere."
+          } >> "${NOTES_FILE}"
+
+          cat "${NOTES_FILE}"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PetitMac-${{ steps.meta.outputs.app_version }}-arm64
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.publish_release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          IS_DRAFT: ${{ inputs.draft || false }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="${RUNNER_TEMP}/RELEASE_NOTES.md"
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" dist/*.dmg dist/*.zip dist/SHA256SUMS.txt --clobber
+            gh release edit "${RELEASE_TAG}" --notes-file "${NOTES_FILE}"
+          else
+            ARGS=(
+              release create "${RELEASE_TAG}"
+              dist/*.dmg dist/*.zip dist/SHA256SUMS.txt
+              --title "Petit Mac ${RELEASE_TAG}"
+              --notes-file "${NOTES_FILE}"
+            )
+            if [[ "${IS_PRERELEASE}" == "true" ]]; then
+              ARGS+=(--prerelease)
+            fi
+            if [[ "${IS_DRAFT}" == "true" ]]; then
+              ARGS+=(--draft)
+            fi
+            gh "${ARGS[@]}"
+          fi
+
+      - name: Clean up signing credentials
+        if: always()
+        shell: bash
+        run: |
+          security delete-keychain "${RUNNER_TEMP}/petitmac-signing.keychain-db" 2>/dev/null || true
+          rm -f "${RUNNER_TEMP}/developer-id.p12" "${RUNNER_TEMP}"/AuthKey_*.p8

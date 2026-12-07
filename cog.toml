@@ -1,15 +1,24 @@
 ignore_merge_commits = true
 disable_changelog = false
+tag_prefix = "v"
+branch_whitelist = ["main"]
+
+[changelog]
+path = "CHANGELOG.md"
+template = "remote"
+remote = "github.com"
+repository = "petit-mac"
+owner = "SailorSnoW"
 
 [commit_types]
 feat = { changelog_title = "Features" }
 fix = { changelog_title = "Bug Fixes" }
-refactor = { changelog_title = "Refactoring" }
 perf = { changelog_title = "Performance" }
-docs = { changelog_title = "Documentation" }
-style = { changelog_title = "Style" }
-test = { changelog_title = "Tests" }
-build = { changelog_title = "Build" }
-ci = { changelog_title = "CI" }
-chore = { changelog_title = "Chore" }
-revert = { changelog_title = "Revert" }
+refactor = { changelog_title = "Refactoring" }
+docs = { changelog_title = "Documentation", omit_from_changelog = false }
+build = { changelog_title = "Build", omit_from_changelog = false }
+ci = { changelog_title = "CI", omit_from_changelog = true }
+style = { changelog_title = "Style", omit_from_changelog = true }
+test = { changelog_title = "Tests", omit_from_changelog = true }
+chore = { changelog_title = "Miscellaneous", omit_from_changelog = true }
+revert = { changelog_title = "Reverts" }

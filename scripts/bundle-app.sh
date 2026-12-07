@@ -75,6 +75,17 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 EOF
 
 echo "Signing ${APP_BUNDLE} (identity: ${CODESIGN_IDENTITY})..."
-codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE"
+if [ "$CODESIGN_IDENTITY" = "-" ]; then
+  codesign --force --sign - "$APP_BUNDLE"
+else
+  set -- codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY"
+  if [ -n "${KEYCHAIN_PATH:-}" ]; then
+    set -- "$@" --keychain "$KEYCHAIN_PATH"
+  fi
+  "$@" "$APP_BUNDLE"
+fi
+
+echo "Verifying code signature..."
+codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 
 echo "App bundle created at ${APP_BUNDLE}"

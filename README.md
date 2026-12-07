@@ -32,7 +32,7 @@ swift test
 nixfmt --check flake.nix
 ```
 
-See [AGENTS.md](./AGENTS.md) for contributor, legal, and commit conventions.
+See [AGENTS.md](./AGENTS.md) for contributor, legal, and commit conventions, and [docs/RELEASING.md](./docs/RELEASING.md) for the release and Apple notarization workflow.
 
 ## License
 
