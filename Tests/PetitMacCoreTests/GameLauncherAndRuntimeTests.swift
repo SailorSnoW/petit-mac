@@ -25,11 +25,16 @@ private final class RecordingCommandRunner: CommandRunning, @unchecked Sendable 
 }
 
 private struct StubArtifactDownloader: ArtifactDownloading {
+    var failWithStatusCodeForNames: [String: Int] = [:]
+
     func download(
         artifact: UpstreamArtifact,
         to destinationURL: URL,
         onProgress: @escaping @Sendable (DownloadProgress) -> Void
     ) async throws -> URL {
+        if let statusCode = failWithStatusCodeForNames[artifact.name] {
+            throw DownloadError.invalidHTTPResponse(statusCode: statusCode)
+        }
         try FileManager.default.createDirectory(
             at: destinationURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -43,6 +48,14 @@ private struct StubArtifactDownloader: ArtifactDownloading {
             )
         )
         return destinationURL
+    }
+}
+
+private struct StubTemplateArtifactResolver: TemplateArtifactResolving {
+    let result: Result<UpstreamArtifact, Error>
+
+    func resolveLatestTemplate(minimumVersion: String) async throws -> UpstreamArtifact {
+        try result.get()
     }
 }
 
@@ -400,7 +413,8 @@ struct GameLauncherAndRuntimeTests {
                 pinnedVersion: LauncherConfiguration.pinnedTemplate.version
             )
         )
-        #expect(installed.needsTemplateUpgrade(pinnedVersion: "1.0.30"))
+        #expect(!installed.needsTemplateUpgrade(pinnedVersion: "1.0.29"))
+        #expect(installed.needsTemplateUpgrade(pinnedVersion: "1.0.31"))
         #expect(
             !installed.needsSteamShimUpgrade(
                 pinnedVersion: LauncherConfiguration.pinnedSteamShim.version
@@ -439,8 +453,8 @@ struct GameLauncherAndRuntimeTests {
 
         // Upgrading pinned template and shim versions triggers re-extraction and updates markers.
         let bumpedTemplate = UpstreamArtifact(
-            name: "Template-1.0.30.tar.xz",
-            version: "1.0.30",
+            name: "Template-1.0.31.tar.xz",
+            version: "1.0.31",
             url: LauncherConfiguration.pinnedTemplate.url,
             expectedByteCount: LauncherConfiguration.pinnedTemplate.expectedByteCount,
             sha256: LauncherConfiguration.pinnedTemplate.sha256
@@ -460,7 +474,7 @@ struct GameLauncherAndRuntimeTests {
                 destIndex + 1 < arguments.count
             {
                 let dest = URL(fileURLWithPath: arguments[destIndex + 1])
-                let bundleName = "Template-1.0.30.app"
+                let bundleName = "Template-1.0.31.app"
                 let frameworksDir = dest.appendingPathComponent(
                     "\(bundleName)/Contents/Frameworks/GStreamer.framework/Libraries/gstreamer-1.0",
                     isDirectory: true
@@ -479,7 +493,7 @@ struct GameLauncherAndRuntimeTests {
                 try Data("winemetal".utf8).write(
                     to: dxmtUnixDir.appendingPathComponent("winemetal.so")
                 )
-                try Data("v0.81\n".utf8).write(
+                try Data("v0.82\n".utf8).write(
                     to: dest.appendingPathComponent(
                         "\(bundleName)/Contents/SharedSupport/renderer/dxmt/version"
                     )
@@ -506,10 +520,214 @@ struct GameLauncherAndRuntimeTests {
             onProgress: { _ in },
             onLog: { _, _ in }
         )
-        #expect(upgraded.templateVersion == "1.0.30")
-        #expect(upgraded.dxmtVersion == "v0.81")
+        #expect(upgraded.templateVersion == "1.0.31")
+        #expect(upgraded.dxmtVersion == "v0.82")
         #expect(upgraded.steamShimVersion == "proton-10.0-5")
         #expect(upgradeRunner.recordedInvocations.contains { $0.0.lastPathComponent == "tar" })
         #expect(upgradeRunner.recordedInvocations.contains { $0.0.lastPathComponent == "ditto" })
+    }
+
+    @Test("Falls back to latest verified GitHub Template release when pinned archive returns 404")
+    func runtimeManagerFallsBackOnTemplate404() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "petitmac-runtime-404-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let runtimeRoot = tempRoot.appendingPathComponent("Runtime", isDirectory: true)
+        let prefixURL = tempRoot.appendingPathComponent("Prefix", isDirectory: true)
+        let cacheDir = tempRoot.appendingPathComponent("Cache", isDirectory: true)
+
+        let pinned = UpstreamArtifact(
+            name: "Template-1.0.30.tar.xz",
+            version: "1.0.30",
+            url: URL(
+                string:
+                    "https://github.com/Sikarugir-App/Template/releases/download/v1.0/Template-1.0.30.tar.xz"
+            )!,
+            expectedByteCount: 93_918_968,
+            sha256: "addfb59e7eebf19a8a5cd119f968c73c6ab81ef0b3f6b47d4ebc74383e920eca"
+        )
+        let latest = UpstreamArtifact(
+            name: "Template-1.0.31.tar.xz",
+            version: "1.0.31",
+            url: URL(
+                string:
+                    "https://github.com/Sikarugir-App/Template/releases/download/v1.0/Template-1.0.31.tar.xz"
+            )!,
+            expectedByteCount: 94_000_000,
+            sha256: String(repeating: "a", count: 64)
+        )
+
+        let runner = RecordingCommandRunner()
+        runner.onRunHook = { executable, arguments, _ in
+            let fm = FileManager.default
+            if executable.lastPathComponent == "tar",
+                let destIndex = arguments.firstIndex(of: "-C"),
+                destIndex + 1 < arguments.count
+            {
+                let dest = URL(fileURLWithPath: arguments[destIndex + 1])
+                if arguments.contains(where: { $0.contains("Contents/Frameworks") }) {
+                    let bundleName = "Template-1.0.31.app"
+                    let frameworksDir = dest.appendingPathComponent(
+                        "\(bundleName)/Contents/Frameworks/GStreamer.framework/Libraries/gstreamer-1.0",
+                        isDirectory: true
+                    )
+                    try fm.createDirectory(at: frameworksDir, withIntermediateDirectories: true)
+                    try Data("dylib".utf8).write(
+                        to: dest.appendingPathComponent(
+                            "\(bundleName)/Contents/Frameworks/libinotify.0.dylib"
+                        )
+                    )
+                    let dxmtUnixDir = dest.appendingPathComponent(
+                        "\(bundleName)/Contents/SharedSupport/renderer/dxmt/wine/x86_64-unix",
+                        isDirectory: true
+                    )
+                    try fm.createDirectory(at: dxmtUnixDir, withIntermediateDirectories: true)
+                    try Data("winemetal".utf8).write(
+                        to: dxmtUnixDir.appendingPathComponent("winemetal.so")
+                    )
+                    try Data("v0.82\n".utf8).write(
+                        to: dest.appendingPathComponent(
+                            "\(bundleName)/Contents/SharedSupport/renderer/dxmt/version"
+                        )
+                    )
+                } else {
+                    let binDir = dest.appendingPathComponent("wswine.bundle/bin", isDirectory: true)
+                    try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
+                    for name in ["wine", "wineserver"] {
+                        let bin = binDir.appendingPathComponent(name)
+                        try Data("#!/bin/sh\n".utf8).write(to: bin)
+                        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
+                    }
+                    try Data("WS12WineSikarugir11.0_1\n".utf8).write(
+                        to: dest.appendingPathComponent("wswine.bundle/version")
+                    )
+                }
+            } else if executable.lastPathComponent == "wine", arguments == ["wineboot", "-u"] {
+                try fm.createDirectory(at: prefixURL, withIntermediateDirectories: true)
+                try Data("reg".utf8).write(to: prefixURL.appendingPathComponent("system.reg"))
+                try "WINE REGISTRY Version 2\n".write(
+                    to: prefixURL.appendingPathComponent("user.reg"),
+                    atomically: true,
+                    encoding: .utf8
+                )
+            }
+        }
+
+        let manager = RuntimeManager(
+            engineArtifact: LauncherConfiguration.pinnedEngine,
+            templateArtifact: pinned,
+            steamShimArtifact: LauncherConfiguration.pinnedSteamShim,
+            runtimeRoot: runtimeRoot,
+            prefixURL: prefixURL,
+            cacheDirectory: cacheDir,
+            downloader: StubArtifactDownloader(failWithStatusCodeForNames: [pinned.name: 404]),
+            templateResolver: StubTemplateArtifactResolver(result: .success(latest)),
+            runner: runner
+        )
+
+        let installed = try await manager.installOrRepairRuntime(
+            includeSteamShim: false,
+            enableRetinaMode: true,
+            onProgress: { _ in },
+            onLog: { _, _ in }
+        )
+
+        #expect(installed.isRuntimeLibrariesInstalled)
+        #expect(installed.templateVersion == "1.0.31")
+        #expect(installed.dxmtVersion == "v0.82")
+        #expect(!installed.needsTemplateUpgrade(pinnedVersion: pinned.version))
+
+        // Non-404 HTTP errors should propagate directly without invoking fallback resolution.
+        let failingTempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "petitmac-runtime-500-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: failingTempRoot) }
+        let non404Manager = RuntimeManager(
+            engineArtifact: LauncherConfiguration.pinnedEngine,
+            templateArtifact: pinned,
+            steamShimArtifact: LauncherConfiguration.pinnedSteamShim,
+            runtimeRoot: failingTempRoot.appendingPathComponent("Runtime", isDirectory: true),
+            prefixURL: failingTempRoot.appendingPathComponent("Prefix", isDirectory: true),
+            cacheDirectory: failingTempRoot.appendingPathComponent("Cache", isDirectory: true),
+            downloader: StubArtifactDownloader(failWithStatusCodeForNames: [pinned.name: 500]),
+            templateResolver: StubTemplateArtifactResolver(result: .success(latest)),
+            runner: runner
+        )
+        await #expect(throws: DownloadError.invalidHTTPResponse(statusCode: 500)) {
+            _ = try await non404Manager.installOrRepairRuntime(
+                includeSteamShim: false,
+                enableRetinaMode: true,
+                onProgress: { _ in },
+                onLog: { _, _ in }
+            )
+        }
+    }
+
+    @Test("GitHub template resolver validates SHA-256 digest, trusted URL, and minimum version")
+    func gitHubTemplateResolverValidation() async throws {
+        let validDigest = "addfb59e7eebf19a8a5cd119f968c73c6ab81ef0b3f6b47d4ebc74383e920eca"
+        let json = """
+            {
+              "assets": [
+                {
+                  "name": "Template-1.0.29.tar.xz",
+                  "size": 95811820,
+                  "digest": "sha256:\(String(repeating: "1", count: 64))",
+                  "browser_download_url": "https://github.com/Sikarugir-App/Template/releases/download/v1.0/Template-1.0.29.tar.xz"
+                },
+                {
+                  "name": "Template-1.0.32.tar.xz",
+                  "size": 94000000,
+                  "digest": null,
+                  "browser_download_url": "https://github.com/Sikarugir-App/Template/releases/download/v1.0/Template-1.0.32.tar.xz"
+                },
+                {
+                  "name": "Template-1.0.33.tar.xz",
+                  "size": 94000000,
+                  "digest": "sha256:\(String(repeating: "2", count: 64))",
+                  "browser_download_url": "https://evil.example.com/Sikarugir-App/Template/releases/download/v1.0/Template-1.0.33.tar.xz"
+                },
+                {
+                  "name": "Template-1.0.30.tar.xz",
+                  "size": 93918968,
+                  "digest": "sha256:\(validDigest)",
+                  "browser_download_url": "https://github.com/Sikarugir-App/Template/releases/download/v1.0/Template-1.0.30.tar.xz"
+                }
+              ]
+            }
+            """
+
+        let resolved = try GitHubTemplateArtifactResolver.parseLatestTemplate(
+            from: Data(json.utf8),
+            minimumVersion: "1.0.30"
+        )
+        #expect(resolved.name == "Template-1.0.30.tar.xz")
+        #expect(resolved.version == "1.0.30")
+        #expect(resolved.expectedByteCount == 93_918_968)
+        #expect(resolved.sha256 == validDigest)
+
+        #expect(throws: TemplateResolutionError.noVerifiedTemplateAsset) {
+            _ = try GitHubTemplateArtifactResolver.parseLatestTemplate(
+                from: Data(json.utf8),
+                minimumVersion: "1.0.31"
+            )
+        }
+
+        let failingResolver = GitHubTemplateArtifactResolver { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 403,
+                httpVersion: nil,
+                headerFields: nil
+            )!
+            return (Data(), response)
+        }
+        await #expect(throws: TemplateResolutionError.invalidHTTPResponse(statusCode: 403)) {
+            _ = try await failingResolver.resolveLatestTemplate(minimumVersion: "1.0.30")
+        }
     }
 }

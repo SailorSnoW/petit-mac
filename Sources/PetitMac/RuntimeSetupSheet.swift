@@ -162,8 +162,16 @@ struct RuntimeSetupSheet: View {
     }
 
     private var dxmtLibrariesSubtitle: String {
+        let templateName: String
+        if let installed = viewModel.runtimeInspection.templateVersion,
+            !viewModel.needsTemplateUpgrade
+        {
+            templateName = "Template-\(installed).tar.xz"
+        } else {
+            templateName = viewModel.pinnedTemplateArtifact.name
+        }
         let base =
-            "\(viewModel.pinnedTemplateArtifact.name) · LGPL-2.1+ · Metal D3D11, GStreamer & libinotify"
+            "\(templateName) · LGPL-2.1+ · Metal D3D11, GStreamer & libinotify"
         if let dxmt = viewModel.runtimeInspection.dxmtVersion {
             return "DXMT \(dxmt) · \(base)"
         }

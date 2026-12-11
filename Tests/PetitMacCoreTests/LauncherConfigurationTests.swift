@@ -16,6 +16,7 @@ struct LauncherConfigurationTests {
             #expect(artifact.sha256.count == 64)
             #expect(artifact.sha256.allSatisfy { $0.isHexDigit })
         }
+        #expect(LauncherConfiguration.templateLatestReleaseAPIURL.scheme == "https")
     }
 
     @Test("Abbreviates paths under home directory cleanly")

@@ -136,7 +136,7 @@ public struct RuntimeInspection: Equatable, Sendable {
 
     public func needsTemplateUpgrade(pinnedVersion: String) -> Bool {
         guard isRuntimeLibrariesInstalled, let templateVersion else { return false }
-        return templateVersion != pinnedVersion
+        return WineVersionParser.isVersion(templateVersion, olderThan: pinnedVersion)
     }
 
     public func needsSteamShimUpgrade(pinnedVersion: String) -> Bool {
@@ -183,6 +183,7 @@ public struct RuntimeManager: Sendable {
     public let cacheDirectory: URL
 
     private let downloader: any ArtifactDownloading
+    private let templateResolver: any TemplateArtifactResolving
     private let runner: any CommandRunning
 
     public init(
@@ -193,6 +194,7 @@ public struct RuntimeManager: Sendable {
         prefixURL: URL = LauncherConfiguration.winePrefixURL(),
         cacheDirectory: URL = LauncherConfiguration.cacheDirectoryURL(),
         downloader: any ArtifactDownloading = URLSessionArtifactDownloader(),
+        templateResolver: any TemplateArtifactResolving = GitHubTemplateArtifactResolver(),
         runner: any CommandRunning = ProcessCommandRunner()
     ) {
         self.engineArtifact = engineArtifact
@@ -202,6 +204,7 @@ public struct RuntimeManager: Sendable {
         self.prefixURL = prefixURL
         self.cacheDirectory = cacheDirectory
         self.downloader = downloader
+        self.templateResolver = templateResolver
         self.runner = runner
     }
 
@@ -441,8 +444,20 @@ public struct RuntimeManager: Sendable {
         onProgress: @escaping @Sendable (RuntimeSetupProgress) -> Void,
         onLog: @escaping @Sendable (LogEntry.Level, String) -> Void
     ) async throws {
-        let archiveURL = cacheDirectory.appendingPathComponent(templateArtifact.name)
-        onLog(.info, "Downloading \(templateArtifact.name) (SHA-256 verified)…")
+        var activeTemplate = templateArtifact
+        var archiveURL = cacheDirectory.appendingPathComponent(activeTemplate.name)
+        let emitDownloadProgress: @Sendable (DownloadProgress) -> Void = { progress in
+            onProgress(
+                RuntimeSetupProgress(
+                    fractionCompleted: progressBase + progress.fractionCompleted * progressSpan
+                        * 0.75,
+                    title: "Downloading DXMT & Runtime Libraries",
+                    detail: progress.formattedSummary
+                )
+            )
+        }
+
+        onLog(.info, "Downloading \(activeTemplate.name) (SHA-256 verified)…")
         onProgress(
             RuntimeSetupProgress(
                 fractionCompleted: progressBase,
@@ -451,14 +466,40 @@ public struct RuntimeManager: Sendable {
             )
         )
 
-        _ = try await downloader.download(artifact: templateArtifact, to: archiveURL) { progress in
+        do {
+            _ = try await downloader.download(
+                artifact: activeTemplate,
+                to: archiveURL,
+                onProgress: emitDownloadProgress
+            )
+        } catch DownloadError.invalidHTTPResponse(statusCode: 404) {
+            onLog(
+                .warning,
+                "\(activeTemplate.name) is no longer hosted upstream (HTTP 404). Checking latest Sikarugir Template release…"
+            )
             onProgress(
                 RuntimeSetupProgress(
-                    fractionCompleted: progressBase + progress.fractionCompleted * progressSpan
-                        * 0.75,
+                    fractionCompleted: progressBase,
                     title: "Downloading DXMT & Runtime Libraries",
-                    detail: progress.formattedSummary
+                    detail: "Resolving latest Template release on GitHub…"
                 )
+            )
+            let resolved = try await templateResolver.resolveLatestTemplate(
+                minimumVersion: activeTemplate.version
+            )
+            guard resolved.url != activeTemplate.url else {
+                throw DownloadError.invalidHTTPResponse(statusCode: 404)
+            }
+            activeTemplate = resolved
+            archiveURL = cacheDirectory.appendingPathComponent(activeTemplate.name)
+            onLog(
+                .info,
+                "Downloading \(activeTemplate.name) (SHA-256 verified via GitHub Releases)…"
+            )
+            _ = try await downloader.download(
+                artifact: activeTemplate,
+                to: archiveURL,
+                onProgress: emitDownloadProgress
             )
         }
 
@@ -471,10 +512,10 @@ public struct RuntimeManager: Sendable {
         defer { try? fileManager.removeItem(at: stagingDir) }
 
         let bundleName: String
-        if templateArtifact.name.hasSuffix(".tar.xz") {
-            bundleName = String(templateArtifact.name.dropLast(".tar.xz".count)) + ".app"
+        if activeTemplate.name.hasSuffix(".tar.xz") {
+            bundleName = String(activeTemplate.name.dropLast(".tar.xz".count)) + ".app"
         } else {
-            bundleName = "Template-\(templateArtifact.version).app"
+            bundleName = "Template-\(activeTemplate.version).app"
         }
 
         let frameworksArchivePath = "\(bundleName)/Contents/Frameworks"
@@ -537,12 +578,12 @@ public struct RuntimeManager: Sendable {
         try Self.replaceDirectorySafely(at: destinationFrameworks, with: extractedFrameworks)
         try Self.replaceDirectorySafely(at: destinationDXMT, with: extractedDXMT)
         let templateVersionURL = runtimeRoot.appendingPathComponent("template-version")
-        try? "\(templateArtifact.version)\n".write(
+        try? "\(activeTemplate.version)\n".write(
             to: templateVersionURL,
             atomically: true,
             encoding: .utf8
         )
-        onLog(.info, "Installed DXMT and Wine runtime libraries (\(templateArtifact.version)).")
+        onLog(.info, "Installed DXMT and Wine runtime libraries (\(activeTemplate.version)).")
     }
 
     private func installSteamShim(
