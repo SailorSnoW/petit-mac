@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.2.5](https://github.com/SailorSnoW/petit-mac/compare/cc8a8deba61cf2344ce884a31619d9197d613661..v0.2.5) - 2026-12-11
+#### Bug Fixes
+- (**launcher**) provision Proton shim as system32/steam.exe - ([0b75972](https://github.com/SailorSnoW/petit-mac/commit/0b75972f4abdc19dd79b12dbeece9eb23598c5ec)) - SailorSnoW
+- (**runtime**) update pinned Template to 1.0.30 with 404 fallback - ([cc8a8de](https://github.com/SailorSnoW/petit-mac/commit/cc8a8deba61cf2344ce884a31619d9197d613661)) - SailorSnoW
+#### Documentation
+- (**release**) use temp directory for Sparkle key export - ([79f32d6](https://github.com/SailorSnoW/petit-mac/commit/79f32d60128cb7aca02ae0990fd5bd415df6b911)) - SailorSnoW
+
+- - -
+
 ## [v0.2.4](https://github.com/SailorSnoW/petit-mac/compare/26713498ab95963b86fa27a0585f94a37b02f26b..v0.2.4) - 2026-12-07
 #### Features
 - (**updater**) add native Sparkle 2 auto-updater and signed appcast - ([5fecc53](https://github.com/SailorSnoW/petit-mac/commit/5fecc53c5c6ab2c9750919d1a09746a1af4c0ff8)) - SailorSnoW
