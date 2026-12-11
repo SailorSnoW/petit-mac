@@ -43,11 +43,12 @@ Inside the Nix dev shell (`direnv allow` or `nix develop`), Sparkle's CLI tools 
 
    ```sh
    (
+     set -euo pipefail
      umask 077
-     KEY_FILE="$(mktemp /tmp/sparkle-ed-key.XXXXXX)"
-     trap 'rm -f "$KEY_FILE"' EXIT
-     generate_keys --account "dev.petitmac.launcher" -x "$KEY_FILE"
-     gh secret set SPARKLE_PRIVATE_ED_KEY < "$KEY_FILE"
+     KEY_DIR="$(mktemp -d /tmp/sparkle-ed-key.XXXXXX)"
+     trap 'rm -rf "$KEY_DIR"' EXIT
+     generate_keys --account "dev.petitmac.launcher" -x "$KEY_DIR/private.key"
+     gh secret set SPARKLE_PRIVATE_ED_KEY < "$KEY_DIR/private.key"
    )
    ```
 
