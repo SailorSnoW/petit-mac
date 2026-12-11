@@ -41,6 +41,7 @@ public struct GameLaunchPlan: Equatable, Sendable {
 
 public struct GameLauncher: Sendable {
     private static let hiddenSuffix = ".petitmac-hidden"
+    public static let steamShimWindowsPath = #"C:\windows\system32\steam.exe"#
     public static let petitPlanetHiddenVulkanFiles = [
         "PetitPlanet_Data/Plugins/x86_64/vulkan-1.dll",
         "PetitPlanet_Data/Plugins/x86/vulkan-1.dll",
@@ -91,10 +92,10 @@ public struct GameLauncher: Sendable {
         let hiddenFiles: [String]
 
         if preferences.enableCompatibilityLayer {
-            guard let steamShim = runtime.steamShimURL else {
+            guard runtime.steamShimURL != nil else {
                 throw GameLaunchError.steamShimUnavailable
             }
-            arguments.append(windowsPath(for: steamShim))
+            arguments.append(Self.steamShimWindowsPath)
             arguments.append(windowsPath(for: gameExecutable))
             hiddenFiles = Self.petitPlanetHiddenVulkanFiles
         } else {
@@ -140,12 +141,18 @@ public struct GameLauncher: Sendable {
         restoreHiddenFiles(in: installDirectory, relativePaths: Self.petitPlanetHiddenVulkanFiles)
 
         if preferences.enableCompatibilityLayer {
+            guard let steamShimURL = runtime.steamShimURL else {
+                throw GameLaunchError.steamShimUnavailable
+            }
+            try provisionSteamShim(from: steamShimURL, toPrefix: runtime.prefixURL)
             copyHoYoKProtectIfPresent(from: installDirectory, toPrefix: runtime.prefixURL)
             hideFiles(
                 in: installDirectory,
                 relativePaths: plan.hiddenRelativePaths,
                 onLog: onLog
             )
+        } else {
+            removeProvisionedSteamShim(inPrefix: runtime.prefixURL)
         }
 
         defer {
@@ -244,6 +251,69 @@ public struct GameLauncher: Sendable {
             } else {
                 try? fileManager.removeItem(at: hidden)
             }
+        }
+    }
+
+    private func provisionSteamShim(from steam64URL: URL, toPrefix prefixURL: URL) throws {
+        let fileManager = FileManager.default
+        let system32 = prefixURL.appendingPathComponent(
+            "drive_c/windows/system32",
+            isDirectory: true
+        )
+        try fileManager.createDirectory(at: system32, withIntermediateDirectories: true)
+        try Self.copyFileIfChanged(
+            from: steam64URL,
+            to: system32.appendingPathComponent("steam.exe")
+        )
+
+        let steam32URL = steam64URL.deletingLastPathComponent().appendingPathComponent(
+            "steam32.exe")
+        if fileManager.fileExists(atPath: steam32URL.path) {
+            let syswow64 = prefixURL.appendingPathComponent(
+                "drive_c/windows/syswow64",
+                isDirectory: true
+            )
+            try fileManager.createDirectory(at: syswow64, withIntermediateDirectories: true)
+            try Self.copyFileIfChanged(
+                from: steam32URL,
+                to: syswow64.appendingPathComponent("steam.exe")
+            )
+        }
+    }
+
+    private func removeProvisionedSteamShim(inPrefix prefixURL: URL) {
+        let fileManager = FileManager.default
+        for relative in [
+            "drive_c/windows/system32/steam.exe",
+            "drive_c/windows/syswow64/steam.exe",
+        ] {
+            let target = prefixURL.appendingPathComponent(relative)
+            if fileManager.fileExists(atPath: target.path) {
+                try? fileManager.removeItem(at: target)
+            }
+        }
+    }
+
+    private static func copyFileIfChanged(from source: URL, to destination: URL) throws {
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: destination.path),
+            fileManager.contentsEqual(atPath: source.path, andPath: destination.path)
+        {
+            return
+        }
+        let stagingURL = destination.deletingLastPathComponent().appendingPathComponent(
+            ".\(destination.lastPathComponent).tmp-\(UUID().uuidString)"
+        )
+        try fileManager.copyItem(at: source, to: stagingURL)
+        do {
+            if fileManager.fileExists(atPath: destination.path) {
+                _ = try fileManager.replaceItemAt(destination, withItemAt: stagingURL)
+            } else {
+                try fileManager.moveItem(at: stagingURL, to: destination)
+            }
+        } catch {
+            try? fileManager.removeItem(at: stagingURL)
+            throw error
         }
     }
 

@@ -110,7 +110,7 @@ struct GameLauncherAndRuntimeTests {
 
         #expect(plan.executableURL == wineBin)
         #expect(plan.arguments.count == 2)
-        #expect(plan.arguments[0].hasSuffix("steam64.exe"))
+        #expect(plan.arguments[0] == GameLauncher.steamShimWindowsPath)
         #expect(plan.arguments[1].hasSuffix("PetitPlanet.exe"))
         #expect(plan.environment["WINEMSYNC"] == "1")
         #expect(plan.environment["SikarugirAppWine11"] == "1")
@@ -192,6 +192,10 @@ struct GameLauncherAndRuntimeTests {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         try Data([0x4D, 0x5A]).write(to: tempDir.appendingPathComponent("PetitPlanet.exe"))
+        let steam64URL = tempDir.appendingPathComponent("steam64.exe")
+        let steam32URL = tempDir.appendingPathComponent("steam32.exe")
+        try Data("MZ64".utf8).write(to: steam64URL)
+        try Data("MZ32".utf8).write(to: steam32URL)
         let vulkanDLL = pluginsDir.appendingPathComponent("vulkan-1.dll")
         try Data("vulkan".utf8).write(to: vulkanDLL)
         try Data("driver".utf8).write(to: tempDir.appendingPathComponent("HoYoKProtect.sys"))
@@ -216,7 +220,7 @@ struct GameLauncherAndRuntimeTests {
             dxmtWineURL: tempDir.appendingPathComponent("dxmt/wine", isDirectory: true),
             wineVersion: "11.0_1",
             isPrefixInitialized: true,
-            steamShimURL: tempDir.appendingPathComponent("steam64.exe")
+            steamShimURL: steam64URL
         )
 
         let launcher = GameLauncher(runner: runner)
@@ -229,10 +233,25 @@ struct GameLauncherAndRuntimeTests {
 
         #expect(wasHiddenDuringLaunch)
         #expect(FileManager.default.fileExists(atPath: vulkanDLL.path))
+        let system32Steam = prefixDir.appendingPathComponent("drive_c/windows/system32/steam.exe")
+        let syswow64Steam = prefixDir.appendingPathComponent("drive_c/windows/syswow64/steam.exe")
+        #expect(
+            FileManager.default.contentsEqual(atPath: steam64URL.path, andPath: system32Steam.path))
+        #expect(
+            FileManager.default.contentsEqual(atPath: steam32URL.path, andPath: syswow64Steam.path))
         let copiedSys = prefixDir.appendingPathComponent(
             "drive_c/windows/system32/HoYoKProtect.sys"
         )
         #expect(FileManager.default.fileExists(atPath: copiedSys.path))
+
+        _ = try await launcher.launch(
+            installDirectory: tempDir,
+            runtime: runtime,
+            preferences: LauncherPreferences(enableCompatibilityLayer: false),
+            onLog: { _, _ in }
+        )
+        #expect(!FileManager.default.fileExists(atPath: system32Steam.path))
+        #expect(!FileManager.default.fileExists(atPath: syswow64Steam.path))
 
         await launcher.stop(
             runtime: runtime,
