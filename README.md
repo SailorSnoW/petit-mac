@@ -32,6 +32,18 @@ swift test
 sh scripts/bundle-app.sh debug && open dist/PetitMac.app
 ```
 
+### Common Fixes
+
+[Install Xcode from App Store](https://apps.apple.com/us/app/xcode/id497799835)
+
+[Install Rust](https://rust-lang.org/tools/install/) (this includes the `cargo` tool)
+
+```sh
+sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+sudo xcodebuild -license
+xcodebuild -runFirstLaunch
+```
+
 ## Checks
 
 ```sh
